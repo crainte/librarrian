@@ -20,7 +20,7 @@ services:
       - /mnt/tower:/mnt/tower:ro
 
   web:
-    image: docker.io/library/node:22-alpine
+    image: docker.io/library/node:26-alpine
     working_dir: /app
     command: sh -c "npm install --no-audit --no-fund && npm run dev"
     ports:

@@ -1,7 +1,7 @@
 # Developer tool versions. CI installs from this file via jdx/mise-action, so a
 # local `hk check` and a GitHub Actions run use the same binaries.
 [tools]
-node = "22"
+node = "26"
 # Must match the hk version amended in hk.pkl.
 hk = "2.5.0"
 pkl = "latest"

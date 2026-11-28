@@ -86,7 +86,7 @@ docker compose up -d        # web on :5173 (Vite, hot reload), api on :3000 (tsx
 ## Layout
 
 ```
-server/   Hono API on Node 22 (node:sqlite, no native modules), checks, fixes, jobs, scheduler
+server/   Hono API on Node 26 (node:sqlite, no native modules), checks, fixes, jobs, scheduler
 web/      Vite + React 19 + TypeScript + Tailwind v4 single-page app
 Dockerfile        dev and production targets
 compose.yaml      development stack
