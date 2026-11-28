@@ -1,0 +1,85 @@
+// Quality gates, defined once and used three ways:
+//   - git hooks: `pre-commit` runs the fast steps, `pre-push` the type checks,
+//                `commit-msg` requires a conventional commit message
+//   - locally:   `hk check` (fast) or `hk check --all --slow` (everything CI runs)
+//   - CI:        .github/workflows/ci.yml runs one job per step via
+//                `hk check --all --slow -S <step>`, so a failure names its cause
+// Steps tagged `slow` (build, audits, image) stay out of the hooks.
+// `conventional-commits` is in the `pr` profile and runs only on pull requests.
+// The npm steps expect `npm ci` to have run in web/ and server/. `lint` is Biome (mise.toml), errors only.
+amends "package://github.com/jdx/hk/releases/download/v2.5.0/hk@2.5.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.5.0/hk@2.5.0#/Builtins.pkl"
+
+local linters = new Mapping<String, Step> {
+  ["typecheck-web"] {
+    glob = List("web/src/**", "web/*.json", "web/*.ts", "web/index.html")
+    check = "cd web && npm run typecheck"
+  }
+  ["typecheck-server"] {
+    glob = List("server/src/**", "server/*.json")
+    check = "cd server && npm run typecheck"
+  }
+  ["lint"] {
+    glob = List("server/src/**", "server/test/**", "web/src/**", "web/test/**", "biome.json")
+    check = "biome lint --diagnostic-level=error"
+  }
+  ["test-web"] {
+    glob = List("web/src/**", "web/test/**", "web/package.json")
+    check = "cd web && npm test"
+  }
+  ["test-server"] {
+    glob = List("server/src/**", "server/test/**", "server/package.json")
+    check = "cd server && npm test"
+  }
+  ["actionlint"] = Builtins.actionlint
+}
+
+local slow = new Mapping<String, Step> {
+  ["web-build"] {
+    profiles = List("slow")
+    check = "cd web && npm run build"
+  }
+  // High and critical only: moderate advisories in dev tooling would fail every run.
+  ["npm-audit-web"] {
+    profiles = List("slow")
+    check = "cd web && npm audit --audit-level=high"
+  }
+  ["npm-audit-server"] {
+    profiles = List("slow")
+    check = "cd server && npm audit --audit-level=high"
+  }
+  ["docker-build"] {
+    profiles = List("slow")
+    // DOCKER_BUILD_FLAGS is empty locally; CI sets it to the shared gha cache.
+    check = "docker buildx build ${DOCKER_BUILD_FLAGS:-} --target prod -t librarrian:gate ."
+  }
+  // Pull-request commit messages and title, via .github/workflows/commit-lint.yml:
+  //   hk check -p pr -S conventional-commits
+  ["conventional-commits"] {
+    profiles = List("pr")
+    check = "bash scripts/check-conventional-commits.sh"
+  }
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps = linters
+  }
+  ["pre-push"] {
+    steps = linters
+  }
+  ["commit-msg"] {
+    steps = new Mapping<String, Step> {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+  ["fix"] {
+    fix = true
+    steps = linters
+  }
+  ["check"] {
+    steps = (linters) { ...slow }
+  }
+}

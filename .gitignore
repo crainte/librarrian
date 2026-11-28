@@ -1,0 +1,19 @@
+node_modules
+dist
+*.tsbuildinfo
+
+# Secrets and local state
+.env
+.env.*
+*.db
+*.db-*
+*.sqlite*
+*.log
+/data/
+
+# One-off working files (library listings, rename plans)
+*.tsv
+
+# Local tooling: installed per machine, runtime state, not part of the app
+.pi/
+.impeccable/

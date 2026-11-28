@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --color-bg: #14171c;
+  --color-surface: #101317;
+  --color-raised: #1e242c;
+  --color-line: #262b33;
+  --color-fg: #dfe4ea;
+  --color-muted: #8a94a2;
+  --color-accent: #3ecf8e;
+  --color-info: #7fb6ff;
+  --color-ok: #3ecf8e;
+  --color-warn: #f2c14e;
+  --color-bad: #f2837a;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-bg text-fg font-sans text-[13px] antialiased; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* Number inputs that use NumberField draw their own steppers. */
+.num-plain { appearance: textfield; -moz-appearance: textfield; }
+.num-plain::-webkit-inner-spin-button, .num-plain::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }

@@ -1,0 +1,27 @@
+# Production: one container with the web app built in.
+# On Unraid use this as the template for the container, or run
+# `docker compose -f compose.prod.yaml up -d`.
+# Everything else is configured on the app's Settings page.
+name: librarrian
+
+services:
+  librarrian:
+    build: .
+    image: librarrian:latest
+    restart: unless-stopped
+    # Unraid's usual file owner. It must be able to write to the library
+    # for the fixes that move or edit files (Trash, default audio,
+    # hardlink). Read-only is enough to audit. Remove the line to run as
+    # the image's own user.
+    user: "99:100"
+    ports:
+      # With a reverse proxy in front, drop this and join its network.
+      - "3000:3000"
+    volumes:
+      # Database: settings, API keys, findings, history.
+      - /mnt/user/appdata/librarrian:/data
+      # The library as Sonarr and Radarr see it. Mount it at the same
+      # path they use (here /shares) and the path mapping in Settings
+      # is simply /shares to /shares. Torrent downloads must be
+      # reachable too, for the hardlink checks.
+      - /mnt/user:/shares

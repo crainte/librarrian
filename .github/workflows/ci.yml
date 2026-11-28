@@ -1,0 +1,124 @@
+name: CI
+
+# One job per gate so a failure names its cause. Every job runs a single step
+# from hk.pkl (`hk check --all --slow -S <step>`), which is the one definition
+# of what each gate does; run the same command locally to reproduce a failure.
+# Tool versions come from mise.toml.
+# Pushes to main run this via release.yml (workflow_call), not a push trigger,
+# so each main commit gets exactly one CI run.
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      docker:
+        description: "Run docker-build. release.yml disables it when a release is pending, since publish builds the image."
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  typecheck-web:
+    name: typecheck-web
+    # Trusted events (push, release) may use self-hosted runners via the RUNNER
+    # repo variable. Pull requests, including forks, always use GitHub-hosted.
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: npm ci
+        working-directory: web
+      - run: hk check --all --slow -S typecheck-web
+
+  typecheck-server:
+    name: typecheck-server
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: npm ci
+        working-directory: server
+      - run: hk check --all --slow -S typecheck-server
+
+  lint:
+    name: lint
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: hk check --all --slow -S lint
+
+  test-web:
+    name: test-web
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: npm ci
+        working-directory: web
+      - run: hk check --all --slow -S test-web
+
+  test-server:
+    name: test-server
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: npm ci
+        working-directory: server
+      - run: hk check --all --slow -S test-server
+
+  web-build:
+    name: web-build
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: npm ci
+        working-directory: web
+      - run: hk check --all --slow -S web-build
+
+  npm-audit-web:
+    name: npm-audit-web
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: hk check --all --slow -S npm-audit-web
+
+  npm-audit-server:
+    name: npm-audit-server
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: hk check --all --slow -S npm-audit-server
+
+  docker-build:
+    name: docker-build
+    if: github.event_name == 'pull_request' || inputs.docker
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: docker/setup-buildx-action@v4
+      # Exposes the Actions cache credentials to the shell so the `docker
+      # buildx build` in hk.pkl can use type=gha, the same cache release.yml's
+      # publish job reads.
+      - uses: crazy-max/ghaction-github-runtime@v4
+      - run: hk check --all --slow -S docker-build
+        env:
+          DOCKER_BUILD_FLAGS: --cache-from type=gha,scope=librarrian --cache-to type=gha,mode=max,scope=librarrian
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: hk check --all --slow -S actionlint

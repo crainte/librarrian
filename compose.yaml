@@ -1,0 +1,40 @@
+# Fixed so the volume names do not depend on the folder name.
+name: librarrian
+
+services:
+  api:
+    build:
+      context: .
+      target: dev   # node + ffprobe; the source is bind-mounted below
+    working_dir: /app
+    ports:
+      - "3000:3000"
+    environment:
+      DB_PATH: /data/librarrian.db
+    volumes:
+      - ./server:/app
+      - api_node_modules:/app/node_modules
+      - api_data:/data
+      # Library shares, read-only. The hardlink fix, the one
+      # feature that writes files itself, is off and cannot work here.
+      - /mnt/tower:/mnt/tower:ro
+
+  web:
+    image: docker.io/library/node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install --no-audit --no-fund && npm run dev"
+    ports:
+      - "5173:5173"
+    environment:
+      API_TARGET: http://api:3000
+      CHOKIDAR_USEPOLLING: "1"
+    volumes:
+      - ./web:/app
+      - web_node_modules:/app/node_modules
+      # Media/library mounts for later (read-only while we're UI-only):
+      # - /mnt/tower:/mnt/tower:ro
+
+volumes:
+  web_node_modules:
+  api_node_modules:
+  api_data:
