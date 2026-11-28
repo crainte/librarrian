@@ -4,7 +4,7 @@
 #   docker build --target dev ./...         (compose uses this for development)
 
 # A static ffprobe. Only the one binary is carried forward.
-FROM docker.io/mwader/static-ffmpeg:7.1 AS ffmpeg
+FROM docker.io/mwader/static-ffmpeg:9.1 AS ffmpeg
 
 # Shared base: Node, ffprobe and mkvpropedit (the default-audio fix changes track flags without rewriting the file).
 FROM docker.io/library/node:22-alpine AS base
