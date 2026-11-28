@@ -6,10 +6,6 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-    # Majors (TypeScript, Vite, Node image...) are upgraded by hand, with a changelog read, not by bot.
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -23,10 +19,6 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-    # Majors (TypeScript, Vite, Node image...) are upgraded by hand, with a changelog read, not by bot.
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -40,10 +32,6 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-    # Majors (TypeScript, Vite, Node image...) are upgraded by hand, with a changelog read, not by bot.
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "chore(deps)"
 
