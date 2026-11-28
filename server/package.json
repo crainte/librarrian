@@ -9,7 +9,7 @@
     "test": "DB_PATH=:memory: node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.0",
+    "@hono/node-server": "^2.1.11",
     "croner": "^11.0.1",
     "hono": "^4.6.0"
   },
