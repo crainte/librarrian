@@ -7,7 +7,7 @@
 web
 
 ## Stack
-Web: Vite + React 19 + TypeScript + Tailwind v4. Server: Hono on Node 22 with `node:sqlite`. Development runs via `docker compose up` (Podman) with hot reload; production is one container (see README).
+Web: Vite + React 19 + TypeScript + Tailwind v4. Server: Hono on Node 26 with `node:sqlite`. Development runs via `docker compose up` (Podman) with hot reload; production is one container (see README).
 
 ## Users
 A single self-hoster (the author) running a media stack on an Unraid server: Sonarr, Radarr, Bazarr, qBittorrent, Jellyfin and more. Libraries are SMB-mounted locally under `/mnt/tower/` (anime, movies, television, torrent) for development. Opens the app to see library health, find what needs attention, fix it, and watch what scheduled automation did.

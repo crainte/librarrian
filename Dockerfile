@@ -7,7 +7,7 @@
 FROM docker.io/mwader/static-ffmpeg:7.1 AS ffmpeg
 
 # Shared base: Node, ffprobe and mkvpropedit (the default-audio fix changes track flags without rewriting the file).
-FROM docker.io/library/node:22-alpine AS base
+FROM docker.io/library/node:26-alpine AS base
 COPY --from=ffmpeg /ffprobe /usr/local/bin/ffprobe
 RUN apk add --no-cache mkvtoolnix
 WORKDIR /app
@@ -17,7 +17,7 @@ FROM base AS dev
 CMD ["sh", "-c", "npm install --no-audit --no-fund && npm run dev"]
 
 # The web app, compiled to static files.
-FROM docker.io/library/node:22-alpine AS web
+FROM docker.io/library/node:26-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund

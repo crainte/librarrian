@@ -5,7 +5,7 @@ Notes for AI coding agents working in this repository. Read `PRODUCT.md` first f
 
 ## Layout
 
-- `server/src/` Hono API (Node 22, `node:sqlite`, no native modules). Entry: `index.ts` (all routes).
+- `server/src/` Hono API (Node 26, `node:sqlite`, no native modules). Entry: `index.ts` (all routes).
   - `db.ts` schema and migrations; `findings.ts` findings store; `rules.ts` rule registry; `audit.ts` orchestrator
     over `checks/*`; `fixes.ts` plan/run for every fix; `jobs.ts` + `scheduler.ts` (croner, UTC); `sync.ts` inventory
     sync; `replacements.ts`, `searches.ts` (Backfill), `subtitles.ts`; `hooks.ts` arr webhooks; `auth.ts` sign-in;
