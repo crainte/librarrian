@@ -143,25 +143,34 @@ interface Announcement { id: number; title: string; instance: string; result: Fi
 function FixResults({ items, dismiss, clear }: { items: Announcement[]; dismiss: (id: number) => void; clear: () => void }) {
   if (items.length === 0) return null;
   return (
-    <div className="mb-4 space-y-2" role="status" aria-live="polite">
-      {items.map((a) => (
-        <div key={a.id} className={cx("rounded-md border p-3 text-[12px]", a.result.ok ? "border-ok/40 bg-ok/5" : "border-bad/40 bg-bad/5")}>
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="font-semibold">{a.result.ok ? "✓" : "✗"} {a.title}</p>
-              <p className="text-muted">{a.instance} · {a.result.summary}</p>
-            </div>
-            <Button onClick={() => dismiss(a.id)}>Dismiss</Button>
-          </div>
-          {a.result.lines.length > 0 && (
-            <ul className="mt-2 max-h-48 overflow-auto font-mono text-[11px]">
-              {a.result.lines.map((l, i) => <li key={`${i}${l.text}`} className={l.status === "failed" ? "text-bad" : l.status === "skipped" ? "text-muted" : ""}>{l.status === "ok" ? "✓" : l.status === "failed" ? "✗" : "–"} {l.text}</li>)}
-            </ul>
-          )}
-          <p className="mt-2 text-muted">Logged on the <Link to="/history" className="underline hover:text-fg">History</Link> page.</p>
-        </div>
-      ))}
-      {items.length > 1 && <Button onClick={clear}>Dismiss all</Button>}
+    <div className="mb-3 divide-y divide-line rounded-md border border-line bg-surface text-[12px]" role="status" aria-live="polite">
+      {items.map((a) => <FixResultRow key={a.id} a={a} dismiss={dismiss} />)}
+      {items.length > 1 && (
+        <div className="px-3 py-1.5 text-right"><button type="button" onClick={clear} className="text-muted hover:text-fg">Dismiss all</button></div>
+      )}
+    </div>
+  );
+}
+
+function FixResultRow({ a, dismiss }: { a: Announcement; dismiss: (id: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const { result } = a;
+  return (
+    <div className="px-3 py-1.5">
+      <div className="flex items-baseline gap-2">
+        <span className={result.ok ? "text-ok" : "text-bad"} aria-hidden>{result.ok ? "✓" : "✗"}</span>
+        <span className="min-w-0 flex-1 truncate"><span className="font-medium">{a.title}</span> <span className="text-muted">· {a.instance} · {result.summary}</span></span>
+        {result.lines.length > 0 && (
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="shrink-0 text-muted hover:text-fg">{open ? "Hide" : "Details"}</button>
+        )}
+        <Link to="/history" className="shrink-0 text-muted hover:text-fg">History</Link>
+        <button type="button" onClick={() => dismiss(a.id)} aria-label="Dismiss" className="shrink-0 text-muted hover:text-fg">✕</button>
+      </div>
+      {open && (
+        <ul className="mt-1.5 max-h-48 overflow-auto pl-5 font-mono text-[11px]">
+          {result.lines.map((l, i) => <li key={`${i}${l.text}`} className={l.status === "failed" ? "text-bad" : l.status === "skipped" ? "text-muted" : ""}>{l.status === "ok" ? "✓" : l.status === "failed" ? "✗" : "–"} {l.text}</li>)}
+        </ul>
+      )}
     </div>
   );
 }
