@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ExternalLink, MoreHorizontal } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import PageHeader from "@/components/PageHeader";
 import { Badge, Button, Card, Empty, FilterRow, FilterSelect, cx } from "@/components/ui";
 import { ago, api } from "@/lib/api";
@@ -111,16 +111,44 @@ function headline(g: FindingGroup, why: string | undefined, items: ApiFinding[] 
   return why ?? g.sampleReason;
 }
 
+interface Announcement { id: number; title: string; instance: string; result: FixResult }
+
+/** Results of fixes run on this page. They stay until dismissed, because the group a fix ran on is gone once it worked. */
+function FixResults({ items, dismiss, clear }: { items: Announcement[]; dismiss: (id: number) => void; clear: () => void }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="mb-4 space-y-2" role="status" aria-live="polite">
+      {items.map((a) => (
+        <div key={a.id} className={cx("rounded-md border p-3 text-[12px]", a.result.ok ? "border-ok/40 bg-ok/5" : "border-bad/40 bg-bad/5")}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-semibold">{a.result.ok ? "✓" : "✗"} {a.title}</p>
+              <p className="text-muted">{a.instance} · {a.result.summary}</p>
+            </div>
+            <Button onClick={() => dismiss(a.id)}>Dismiss</Button>
+          </div>
+          {a.result.lines.length > 0 && (
+            <ul className="mt-2 max-h-48 overflow-auto font-mono text-[11px]">
+              {a.result.lines.map((l, i) => <li key={`${i}${l.text}`} className={l.status === "failed" ? "text-bad" : l.status === "skipped" ? "text-muted" : ""}>{l.status === "ok" ? "✓" : l.status === "failed" ? "✗" : "–"} {l.text}</li>)}
+            </ul>
+          )}
+          <p className="mt-2 text-muted">Logged on the <Link to="/history" className="underline hover:text-fg">History</Link> page.</p>
+        </div>
+      ))}
+      {items.length > 1 && <Button onClick={clear}>Dismiss all</Button>}
+    </div>
+  );
+}
+
 type FixState =
   | { step: "idle" }
   | { step: "loading" }
   | { step: "confirm"; plan: FixPlan }
   | { step: "running"; plan: FixPlan }
-  | { step: "done"; result: FixResult }
   | { step: "error"; message: string };
 
 /** Preview, confirm, run. Nothing is sent until the person presses the confirm button, which names what it will do. */
-function FixPanel({ g, state, setState }: { g: FindingGroup; state: FixState; setState: (s: FixState) => void }) {
+function FixPanel({ g, state, setState, announce }: { g: FindingGroup; state: FixState; setState: (s: FixState) => void; announce: (a: Announcement) => void }) {
   if (state.step === "idle") return null;
   const close = () => setState({ step: "idle" });
   const box = "mx-4 mb-3 rounded-md border p-3 text-[12px] ";
@@ -128,26 +156,15 @@ function FixPanel({ g, state, setState }: { g: FindingGroup; state: FixState; se
   if (state.step === "error") {
     return <div className={box + "border-bad/40 bg-bad/5"}><p className="text-bad">{state.message}</p><Button className="mt-2" onClick={close}>Close</Button></div>;
   }
-  if (state.step === "done") {
-    const r = state.result;
-    return (
-      <div className={box + (r.ok ? "border-ok/40 bg-ok/5" : "border-bad/40 bg-bad/5")} role="status">
-        <p className="font-semibold">{r.summary}</p>
-        <ul className="mt-2 max-h-48 overflow-auto font-mono text-[11px]">
-          {r.lines.map((l, i) => <li key={i} className={l.status === "failed" ? "text-bad" : l.status === "skipped" ? "text-muted" : ""}>{l.status === "ok" ? "✓" : l.status === "failed" ? "✗" : "–"} {l.text}</li>)}
-        </ul>
-        <p className="mt-2 text-muted">Logged on the History page. Findings update at the next audit.</p>
-        <Button className="mt-2" onClick={close}>Close</Button>
-      </div>
-    );
-  }
   const p = state.plan;
   const running = state.step === "running";
   const go = async () => {
     setState({ step: "running", plan: p });
     try {
       const result = await runFix(g, p.count, p.fixId);
-      setState({ step: "done", result });
+      // The group usually disappears once its findings are fixed, and a result shown inside the row would go with it.
+      announce({ id: Date.now(), title: `${p.confirmLabel}: ${g.location}`, instance: p.instanceName, result });
+      setState({ step: "idle" });
       void refresh();
     } catch (e) {
       setState({ step: "error", message: (e as Error).message });
@@ -306,7 +323,7 @@ function MoreMenu({ items, label }: { items: MenuItem[]; label: string }) {
   );
 }
 
-function Group({ g, why, focus = false }: { g: FindingGroup; why?: string; focus?: boolean }) {
+function Group({ g, why, focus = false, announce }: { g: FindingGroup; why?: string; focus?: boolean; announce: (a: Announcement) => void }) {
   const [open, setOpen] = useState(focus);
   const [items, setItems] = useState<ApiFinding[] | null>(null);
   const row = useRef<HTMLLIElement>(null);
@@ -386,7 +403,7 @@ function Group({ g, why, focus = false }: { g: FindingGroup; why?: string; focus
         </div>
       </div>
       {note && <p className={cx("border-t border-line px-4 py-1.5 text-[11px]", note.bad ? "text-bad" : "text-muted")} role="status">{note.text}</p>}
-      <FixPanel g={g} state={fix} setState={setFix} />
+      <FixPanel g={g} state={fix} setState={setFix} announce={announce} />
       {ignoring && <IgnorePanel g={g} onClose={() => setIgnoring(false)} />}
       {open && (
         <div className="border-t border-line bg-bg/40 py-3 pl-12 pr-4">
@@ -414,6 +431,8 @@ export default function Issues() {
   const { items: allInstances } = useInstances();
   const arrs = allInstances.filter((i) => i.kind === "sonarr" || i.kind === "radarr");
   const [summaries, setSummaries] = useState<Record<string, string>>({});
+  const [announced, setAnnounced] = useState<Announcement[]>([]);
+  const announce = (a: Announcement) => setAnnounced((x) => [a, ...x].slice(0, 8));
   useEffect(() => {
     api<{ id: string; summary: string }[]>("/rules").then((r) => setSummaries(Object.fromEntries(r.map((x) => [x.id, x.summary]))), () => undefined);
   }, []);
@@ -433,6 +452,7 @@ export default function Issues() {
   return (
     <>
       <PageHeader title="Issues" subtitle="Grouped by title, most severe first. Open a group to see each file and why it was raised." />
+      <FixResults items={announced} dismiss={(id) => setAnnounced((x) => x.filter((a) => a.id !== id))} clear={() => setAnnounced([])} />
       {error && <p className="mb-4 rounded-md border border-bad/30 bg-bad/5 px-3 py-2 text-bad">{error}</p>}
       <FilterRow label="Filter issues">
         {counts.length > 0 && (
@@ -455,7 +475,7 @@ export default function Issues() {
           <Empty title="No open issues" hint="Run an audit from the Dashboard. Anything it finds will be listed here." />
         ) : (
           <>
-            <ul className="divide-y divide-line">{data.items.map((g) => <Group key={`${g.checkId}${g.instanceId}${g.location}`} g={g} why={summaries[g.checkId]} focus={focus === g.location && (!check || check === g.checkId)} />)}</ul>
+            <ul className="divide-y divide-line">{data.items.map((g) => <Group key={`${g.checkId}${g.instanceId}${g.location}`} g={g} why={summaries[g.checkId]} announce={announce} focus={focus === g.location && (!check || check === g.checkId)} />)}</ul>
             {total > PAGE && (
               <div className="flex items-center justify-between border-t border-line px-4 py-2 text-muted">
                 <span className="tnum">{offset + 1}–{Math.min(offset + PAGE, total)} of {total} groups</span>
