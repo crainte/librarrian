@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { db } from "../db.ts";
 import { pool } from "../arr.ts";
 import { recordFindings, type NewFinding } from "../findings.ts";
@@ -9,6 +9,31 @@ import { mountOf, mountTable, onNetworkMount } from "./disk.ts";
 
 /** Smaller files are extras and samples; the size match below is only trustworthy for real episodes and movies. */
 const MIN_BYTES = 50_000_000;
+
+/** How much of each end of two files is compared to tell a duplicate from a copy that was edited afterwards. */
+const SAMPLE = 1 << 20;
+
+/**
+ * Do two files of the same size look like the same bytes? Compares the first and last megabyte. Tools that change a
+ * track flag or tag in place (mkvpropedit, mkvmerge) rewrite the start of a Matroska file, so an edited copy differs
+ * there while the rest is identical. That file is not a duplicate: linking it to the torrent's file would undo the edit.
+ * Not a proof of equality (the hardlink fix still compares every byte before it touches anything), only a cheap filter.
+ */
+export async function sameEnds(a: string, b: string, size: number): Promise<boolean> {
+  // Small enough: compare everything. Otherwise the first and the last SAMPLE bytes.
+  const ranges = size <= 2 * SAMPLE ? [{ pos: 0, length: size }] : [{ pos: 0, length: SAMPLE }, { pos: size - SAMPLE, length: SAMPLE }];
+  const [fa, fb] = [await open(a, "r"), await open(b, "r")];
+  try {
+    for (const { pos, length } of ranges) {
+      const [x, y] = [Buffer.alloc(length), Buffer.alloc(length)];
+      await Promise.all([fa.read(x, 0, length, pos), fb.read(y, 0, length, pos)]);
+      if (!x.equals(y)) return false;
+    }
+    return true;
+  } finally {
+    await Promise.all([fa.close(), fb.close()]);
+  }
+}
 
 const gb = (n: number) => `${(n / 1e9).toFixed(2)} GB`;
 
@@ -61,6 +86,7 @@ export async function hardlinkChecks(id: string, now: string): Promise<string> {
   const linked = new Set<number>();
   const unsure = new Set<number>();               // files whose seeding state could not be settled
   const linkedTo = new Map<number, string>();
+  const edited = new Map<number, { torrent: string }>(); // same size as a torrent file, different bytes: edited after import
   let compared = 0, untrusted = 0, unreadable = 0, ambiguous = 0, copies = 0;
 
   await pool(reachable, 4, async (t: Torrent) => {
@@ -85,6 +111,7 @@ export async function hardlinkChecks(id: string, now: string): Promise<string> {
         compared++;
         const sameFs = a.dev === b.dev || (onNetworkMount(tp, table) && onNetworkMount(f.local, table));
         if (sameFs && a.ino === b.ino) { linked.add(f.ext_id); linkedTo.set(f.ext_id, t.name); continue; }
+        if (!(await sameEnds(tp, f.local, f.size))) { edited.set(f.ext_id, { torrent: t.name }); continue; }
         pairs.set(f.ext_id, { path: tp, torrent: t.name, size: f.size });
         const name = f.path.split("/").pop() ?? f.path;
         const why = sameFs ? "" : " They are on different filesystems, so Sonarr or Radarr cannot hardlink them.";
@@ -99,7 +126,7 @@ export async function hardlinkChecks(id: string, now: string): Promise<string> {
   });
   // A file that is hardlinked to one torrent is fine even if a second, older torrent holds its own copy.
   for (const ext of linked) { found.delete(ext); pairs.delete(ext); }
-  saveSeedState(id, lib, { linked: linkedTo, copies: pairs, unsure, complete: unreadable === 0 && reachable.length === torrents.length });
+  saveSeedState(id, lib, { linked: linkedTo, copies: new Map<number, { torrent: string }>([...edited, ...pairs]), unsure, complete: unreadable === 0 && reachable.length === torrents.length });
   copies = found.size;
 
   if (compared === 0 && untrusted > 0) {
@@ -110,6 +137,7 @@ export async function hardlinkChecks(id: string, now: string): Promise<string> {
   const save = db.prepare("INSERT INTO link_pairs (instance_id, subject, torrent_path, torrent_name, size) VALUES (?, ?, ?, ?, ?)");
   for (const [subject, p] of pairs) save.run(id, subject, p.path, p.torrent, p.size);
   return `${compared.toLocaleString()} library files compared with torrents, ${linked.size.toLocaleString()} hardlinked, ${copies} stored twice` +
+    (edited.size ? `, ${edited.size.toLocaleString()} edited since download (not duplicates)` : "") +
     (untrusted ? ` (${untrusted} on a mount whose inodes cannot be trusted, skipped)` : "") +
     (unreadable ? ` (${unreadable} torrents unreadable)` : "") + (ambiguous ? ` (${ambiguous} ambiguous sizes skipped)` : "");
 }
