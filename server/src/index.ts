@@ -21,7 +21,8 @@ import { refreshMetrics, sampleMemory } from "./metrics.ts";
 import { fixesFor, planFix, runFix } from "./fixes.ts";
 import { hardlinkEnabled, setHardlinkEnabled } from "./hardlink.ts";
 import { listTrash, restoreTrash, setTrashEnabled, trashEnabled } from "./orphanfix.ts";
-import { audioFlagEnabled, setAudioFlagEnabled } from "./audioflag.ts";
+import { audioFlagEnabled, seedVerdict, setAudioFlagEnabled } from "./audioflag.ts";
+import { seedState } from "./checks/defaultaudio.ts";
 import { connectHook, disconnectHook, hookBase, hookStatus, receive, secretMatches, setHookBase } from "./hooks.ts";
 import { Busy, RECHECK_RULES, recheckFolder, recheckLogged } from "./recheck.ts";
 import { isAuditing } from "./audit.ts";
@@ -325,12 +326,23 @@ const FINDINGS_ITEMS_SQL = `SELECT f.id, f.instance_id AS instanceId, i.name AS 
       fl.ext_id AS fileId, pr.result AS probe
     FROM findings f JOIN instances i ON i.id = f.instance_id
     LEFT JOIN media m ON m.instance_id = f.instance_id AND m.ext_id = f.media_ext_id
-    LEFT JOIN file_probes pr ON pr.path = f.path AND f.check_id IN ('original-audio','unreadable-media','no-subtitles')
+    LEFT JOIN file_probes pr ON pr.path = f.path AND f.check_id IN ('original-audio','unreadable-media','no-subtitles','default-audio')
     LEFT JOIN files fl ON fl.instance_id = f.instance_id AND fl.ext_id = f.file_ext_id AND f.check_id IN ${FILE_RULES}
     WHERE ${FINDINGS_STATE}${FINDINGS_FILTER}
     ORDER BY ${SEV}, i.name, f.location, f.path LIMIT @limit OFFSET @offset`;
 const findingsCount = db.prepare(FINDINGS_COUNT_SQL);
 const findingsItems = db.prepare(FINDINGS_ITEMS_SQL);
+
+/** Would "Fix default audio" change this file, and if not, why. Mirrors the checks in audioflag.ts. */
+function audioFixOf(instanceId: string, fileId: number, probe: ProbeResult | null) {
+  const seed = seedState(instanceId, fileId);
+  const blocked = seedVerdict(seed.state, seed.torrent);
+  const torrent = seed.state === "linked" ? seed.torrent : null;
+  let why: string | null = null;
+  if (probe !== null && !probe.container.includes("matroska")) why = "not an MKV";
+  else if (blocked !== null) why = seed.state === "linked" ? "seeded" : "seed state unclear";
+  return { seed: seed.state, torrent, fixable: why === null, why };
+}
 
 app.get("/api/findings", (c) => {
   const limit = Math.min(Number(c.req.query("limit") ?? 50), 500);
@@ -348,6 +360,9 @@ app.get("/api/findings", (c) => {
       ...f,
       // ffprobe's own reading of the file, when the audit has probed it. Null means not probed (not "fine").
       probe: storedProbe(probe),
+      // Default-audio only: whether a torrent shares the file, and whether the fix would change it. The same
+      // rules the fix applies, so the list cannot promise something the fix then skips.
+      audioFix: f.checkId === "default-audio" && fileId !== null ? audioFixOf(String(f.instanceId), Number(fileId), storedProbe(probe)) : null,
       link: titleLink(f.kind, url, slug),
       // What the arr reported for the file, shown verbatim so a finding can be checked by eye. Null when the finding is not about a file.
       details: fileId === null ? null : {

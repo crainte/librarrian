@@ -7,6 +7,8 @@ export interface ApiFinding {
   severity: "critical" | "high" | "medium" | "low"; title: string; location: string; reason: string; path: string | null;
   firstSeen: string; resolvedAt: string | null; link: string | null;
   probe: null | ProbeResult;
+  /** Default-audio findings only: is a torrent sharing the file, and would the fix change it. */
+  audioFix: null | { seed: "linked" | "copy" | "none" | "unknown"; torrent: string | null; fixable: boolean; why: string | null };
   details: null | {
     originalLanguage: string | null; audio: string[]; subtitles: string[]; codec: string | null;
     quality: string | null; size: number | null; runtimeSecs: number | null;

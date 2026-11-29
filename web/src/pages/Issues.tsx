@@ -21,7 +21,7 @@ const FILE_ROWS = new Set(["missing-file", "empty-file", "unreadable-media", "wr
 const fact = (f: ApiFinding): string | null => {
   if (f.checkId === "default-audio") {
     const d = f.probe ? defaultTrack(f.probe.audio) : null;
-    return d ? `default: ${d.lang} (#${d.index})` : "not probed";
+    return d ? `default: ${d.lang}` : "not probed";
   }
   if ((f.checkId !== "original-audio" && f.checkId !== "no-subtitles") || !f.details) return null;
   const langs = f.probe ? f.probe.audio.map((a) => a.lang) : f.details.audio;
@@ -66,6 +66,24 @@ function Probe({ f }: { f: ApiFinding }) {
   );
 }
 
+/** Default-audio findings: the track the file starts with, and whether a torrent is seeding it. */
+function AudioFacts({ f }: { f: ApiFinding }) {
+  const audio = f.probe?.audio ?? [];
+  const d = defaultTrack(audio);
+  const a = f.audioFix;
+  if (!a) return null;
+  let torrent = "no";
+  if (a.seed === "linked") torrent = `yes · ${a.torrent ?? ""}`;
+  else if (a.seed === "unknown") torrent = "unknown";
+  return (
+    <dl className="mb-3 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-0.5">
+      <dt className="text-muted">default language</dt><dd>{d ? `${d.lang} (track ${audio.indexOf(d) + 1})` : "not read yet"}</dd>
+      <dt className="text-muted">open torrent</dt><dd className="break-all">{torrent}</dd>
+      {!a.fixable && <><dt className="text-muted">fix</dt><dd>can't fix: {a.why}</dd></>}
+    </dl>
+  );
+}
+
 /** The arr's own record of the file. Shown so a finding can be checked by eye. It is not a scan of the file. */
 function Details({ f, arr }: { f: ApiFinding; arr: string }) {
   const d = f.details;
@@ -78,7 +96,7 @@ function Details({ f, arr }: { f: ApiFinding; arr: string }) {
   rows.push(["first seen", f.firstSeen]);
   return (
     <div className="mb-2 ml-5 rounded-md border border-line bg-surface p-3 text-[12px]">
-      {f.checkId === "default-audio" && <p className="mb-2">{f.reason}</p>}
+      {f.audioFix && <AudioFacts f={f} />}
       {d && <p className="mb-2 text-muted">As reported by {arr}.</p>}
       {f.path && <p className="mb-2 break-all font-mono text-[11px] text-fg">{f.path}</p>}
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-0.5">
@@ -93,12 +111,14 @@ function Row({ f, arr }: { f: ApiFinding; arr: string }) {
   const [more, setMore] = useState(false);
   const plain = FILE_ROWS.has(f.checkId) && f.path;
   const right = fact(f);
+  const stuck = f.audioFix && !f.audioFix.fixable ? f.audioFix.why : null;
   return (
     <li>
       <button type="button" onClick={() => setMore(!more)} aria-expanded={more} className="flex w-full items-baseline gap-2 py-1.5 text-left hover:text-fg">
         <ChevronRight size={12} className={cx("shrink-0 self-center text-muted transition", more && "rotate-90")} aria-hidden />
-        <span className="min-w-0 flex-1 break-words">{plain ? base(f.path ?? "") : f.reason}</span>
-        {right && <span className="shrink-0 font-mono text-[11px] text-warn">{right}</span>}
+        <span className={cx("min-w-0 flex-1 break-words", stuck && "text-muted")}>{plain ? base(f.path ?? "") : f.reason}</span>
+        {right && <span className={cx("shrink-0 font-mono text-[11px]", stuck ? "text-muted" : "text-warn")}>{right}</span>}
+        {stuck && <span className="shrink-0 rounded-md border border-line px-1.5 text-[11px] text-muted" title="Fix default audio will skip this file">can't fix · {stuck}</span>}
       </button>
       {more && <Details f={f} arr={arr} />}
     </li>
