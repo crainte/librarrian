@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import PageHeader from "@/components/PageHeader";
 import { Badge, Button, Card, Empty, FilterRow, FilterSelect, cx } from "@/components/ui";
 import { ago, api } from "@/lib/api";
+import { defaultTrack, isLanguage } from "@/lib/lang";
 import { addIgnore, fetchGroupItems, getTrash, restoreTrash, useActivityKey, type TrashItem, planFix, recheckGroup, removeIgnore, runFix, useGroups, useIgnores, useRuleCounts, type ApiFinding, type FindingGroup, type FixPlan, type FixResult } from "@/lib/data";
 import { refresh, useInstances } from "@/lib/instances";
 
@@ -18,6 +19,10 @@ const FILE_ROWS = new Set(["missing-file", "empty-file", "unreadable-media", "wr
 
 /** Rule-specific fact shown at the right of a row. */
 const fact = (f: ApiFinding): string | null => {
+  if (f.checkId === "default-audio") {
+    const d = f.probe ? defaultTrack(f.probe.audio) : null;
+    return d ? `default: ${d.lang} (#${d.index})` : "not probed";
+  }
   if ((f.checkId !== "original-audio" && f.checkId !== "no-subtitles") || !f.details) return null;
   const langs = f.probe ? f.probe.audio.map((a) => a.lang) : f.details.audio;
   return `audio: ${list(langs)} · ${f.probe ? "ffprobe ✓" : "not probed"}`;
@@ -44,7 +49,7 @@ function Probe({ f }: { f: ApiFinding }) {
           {p.audio.map((a) => (
             <li key={a.index} className="flex flex-wrap gap-x-3">
               <span className="text-muted">#{a.index}</span>
-              <span className={want && a.lang === want.slice(0, 3).toLowerCase() ? "font-semibold text-fg" : ""}>{a.lang}</span>
+              <span className={isLanguage(want, a.lang) ? "font-semibold text-fg" : ""}>{a.lang}</span>
               <span>{a.codec}</span><span>{chan(a.channels, a.layout)}</span>
               {a.title && <span className="text-muted">“{a.title}”</span>}
               {a.default && <span className="text-info">default</span>}
@@ -73,12 +78,13 @@ function Details({ f, arr }: { f: ApiFinding; arr: string }) {
   rows.push(["first seen", f.firstSeen]);
   return (
     <div className="mb-2 ml-5 rounded-md border border-line bg-surface p-3 text-[12px]">
+      {f.checkId === "default-audio" && <p className="mb-2">{f.reason}</p>}
       {d && <p className="mb-2 text-muted">As reported by {arr}.</p>}
       {f.path && <p className="mb-2 break-all font-mono text-[11px] text-fg">{f.path}</p>}
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-0.5">
         {rows.flatMap(([k, v]) => [<dt key={k} className="text-muted">{k}</dt>, <dd key={`${k}v`} className="break-all">{v}</dd>])}
       </dl>
-      {(f.checkId === "original-audio" || f.checkId === "unreadable-media" || f.checkId === "no-subtitles") && <Probe f={f} />}
+      {(f.checkId === "original-audio" || f.checkId === "default-audio" || f.checkId === "unreadable-media" || f.checkId === "no-subtitles") && <Probe f={f} />}
     </div>
   );
 }
