@@ -3,7 +3,7 @@ import { get, pool, send, type Kind, type Target } from "./arr.ts";
 import { logEvent } from "./events.ts";
 import { VISIBLE } from "./findings.ts";
 import { forgetReplacementCache, trackReplacements } from "./replacements.ts";
-import { audioFlagUnavailable, MAX_AUDIO_FLAG, previewAudioFix, setDefaultAudio } from "./audioflag.ts";
+import { audioFlagUnavailable, MAX_AUDIO_FLAG, previewAudioFix, seedVerdict, setDefaultAudio } from "./audioflag.ts";
 import { importFiles, importProposals, MAX_ORPHAN, rescan, trashFiles, trashPreview, trashUnavailable } from "./orphanfix.ts";
 import { recheckFolder } from "./recheck.ts";
 import { hardlinkFiles, hardlinkUnavailable, MAX_HARDLINK } from "./hardlink.ts";
@@ -40,6 +40,8 @@ export const fixesFor = (check: string) => FIXES.filter((f) => f.checks.includes
 
 // Hard limit on one destructive run. A bug or a bad rule must not be able to empty a library in one click.
 const MAX_DESTRUCTIVE = 100;
+const CAPS: Record<string, number> = { hardlink: MAX_HARDLINK, "default-audio": MAX_AUDIO_FLAG, "orphan-import": MAX_ORPHAN, "orphan-trash": MAX_ORPHAN, "replace-file": MAX_DESTRUCTIVE };
+const canChange = (instanceId: string, subject: number) => { const s = seedState(instanceId, subject); return seedVerdict(s.state, s.torrent) === null; };
 
 interface Inst { id: string; kind: Kind; name: string; url: string; apiKey: string; enabled: boolean }
 interface Row { id: number; subject: number; mediaId: number; location: string; path: string | null; reason: string }
@@ -96,18 +98,24 @@ function resolve(check: string, instanceId: string, location: string, fixId?: st
   if (!inst.enabled) throw new Error(`${inst.name} is disabled.`);
   const rows = groupRows(check, instanceId, location);
   if (rows.length === 0) throw new Error("There are no open issues in this group any more.");
-  if (fix.id !== "search-missing") return { fix, inst, rows, picked: null };
+  if (fix.id !== "search-missing") {
+    // A run covers at most CAPS[fix] files. A bigger group is done in batches: press the button again for the next one.
+    // Files the fix can actually change come first, so seeded or unclear ones never use up the batch.
+    const cap = CAPS[fix.id] ?? Infinity;
+    const ordered = fix.id === "default-audio" ? [...rows].sort((a, b) => Number(canChange(inst.id, b.subject)) - Number(canChange(inst.id, a.subject))) : rows;
+    return { fix, inst, rows: ordered.slice(0, cap), total: rows.length, picked: null };
+  }
   // A search only ever covers a small batch, and skips anything searched recently. See searches.ts.
   const picked = pickBatch(inst.id, rows);
   if (picked.batch.length === 0) {
     throw new Error(`Nothing here can be searched right now: ${picked.cooling} searched in the last ${picked.limits.cooldownDays} days, ${picked.excluded} excluded (tried ${picked.limits.maxAttempts} times, or excluded by you). See Backfill.`);
   }
-  return { fix, inst, rows: picked.batch, picked };
+  return { fix, inst, rows: picked.batch, total: picked.batch.length, picked };
 }
 
 /** Describe exactly what a fix would do, without doing anything. */
 export async function planFix(check: string, instanceId: string, location: string, fixId?: string): Promise<Plan> {
-  const { fix, inst, rows, picked } = resolve(check, instanceId, location, fixId);
+  const { fix, inst, rows, total, picked } = resolve(check, instanceId, location, fixId);
   const arr = inst.name;
   const media = inst.kind === "sonarr" ? "episode" : "movie";
   const labels = (r: Row) => (fix.id === "search-missing" ? r.reason : base(r.path) || r.reason);
@@ -118,7 +126,6 @@ export async function planFix(check: string, instanceId: string, location: strin
     warnings = [`${arr} downloads whatever it finds that fits your quality profile.`, ...batchNotes(picked, media)];
     confirmLabel = `Search for ${plural(rows.length, media)}`;
   } else if (fix.id === "replace-file") {
-    if (rows.length > MAX_DESTRUCTIVE) throw new Error(`This group has ${rows.length} files. A single replace is limited to ${MAX_DESTRUCTIVE}; narrow it down first.`);
     steps = [
       `Blocklist the release each file came from in ${arr}, so it is not grabbed again.`,
       `Delete ${plural(rows.length, "file")} through ${arr}.`,
@@ -139,7 +146,6 @@ export async function planFix(check: string, instanceId: string, location: strin
     }
     confirmLabel = `Delete ${plural(rows.length, "file")} and search`;
   } else if (fix.id === "hardlink") {
-    if (rows.length > MAX_HARDLINK) throw new Error(`This group has ${rows.length} files. One run is limited to ${MAX_HARDLINK}.`);
     steps = [
       "Check each library file against the torrent's file: same size, same filesystem, and identical contents byte for byte.",
       "Make a hardlink to the torrent's file next to it, then rename it over the library copy in one atomic step.",
@@ -155,7 +161,6 @@ export async function planFix(check: string, instanceId: string, location: strin
     warnings = [`A rescan only refreshes what ${arr} sees on disk. It does not import files ${arr} does not know about; use Import for that.`];
     confirmLabel = "Rescan folder";
   } else if (fix.id === "orphan-import") {
-    if (rows.length > MAX_ORPHAN) throw new Error(`This group has ${rows.length} files. One run is limited to ${MAX_ORPHAN}.`);
     const p = await importProposals(target(inst), inst.id, location, rows.map((r) => ({ id: r.id, path: r.path, reason: r.reason })));
     if (p.matches.length === 0) throw new Error(`${arr} cannot place any of these ${plural(rows.length, "file")}. For example: ${p.skipped[0]?.text ?? "none were offered."}`);
     steps = [`Ask ${arr} to import the files it matched below, moving them to where it keeps that ${inst.kind === "sonarr" ? "series" : "movie"}'s files.`, "Wait for the result and check the folder again."];
@@ -163,7 +168,6 @@ export async function planFix(check: string, instanceId: string, location: strin
     items = [...p.matches.map((m) => `${base(m.row.path)} → ${m.label}`), ...p.skipped.map((s) => s.text)];
     confirmLabel = `Import ${plural(p.matches.length, "file")}`;
   } else if (fix.id === "orphan-trash") {
-    if (rows.length > MAX_ORPHAN) throw new Error(`This group has ${rows.length} files. One run is limited to ${MAX_ORPHAN}.`);
     const t = trashPreview(inst.id, rows.map((r) => ({ id: r.id, path: r.path, reason: r.reason })));
     if (t.eligible === 0) throw new Error("Nothing here can be moved to the trash right now.");
     steps = ["Move each file into a hidden \".librarrian-trash\" folder inside the same library root, keeping its folder structure."];
@@ -171,7 +175,6 @@ export async function planFix(check: string, instanceId: string, location: strin
     items = t.items;
     confirmLabel = `Move ${plural(t.eligible, "file")} to the trash`;
   } else if (fix.id === "default-audio") {
-    if (rows.length > MAX_AUDIO_FLAG) throw new Error(`This group has ${rows.length} files. One run is limited to ${MAX_AUDIO_FLAG}.`);
     const a = previewAudioFix(inst.id, rows);
     if (a.eligible === 0) throw new Error(`Nothing here can be changed right now: ${a.summary || "every file already starts in the right language"}.`);
     steps = [
@@ -196,6 +199,7 @@ export async function planFix(check: string, instanceId: string, location: strin
     items = [location];
     return { fixId: fix.id, check, instanceId, location, name: "Find subtitles", destructive: false, instanceName: bz.name, count: titles, steps, warnings, items, moreItems: Math.max(0, titles - items.length), confirmLabel };
   }
+  if (total > rows.length) warnings.unshift(`This group has ${total.toLocaleString()} files. One run does ${rows.length.toLocaleString()} of them; press the button again for the next batch.`);
   const shown = items.slice(0, 12);
   return {
     fixId: fix.id, check, instanceId, location, name: fix.id === "replace-file" ? "Replace files" : fix.id === "hardlink" ? "Hardlink copies" : fix.id === "default-audio" ? "Set default audio" : fix.id.startsWith("orphan-") ? "Unknown videos" : "Search", destructive: fix.destructive,
