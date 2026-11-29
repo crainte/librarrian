@@ -21,6 +21,7 @@ import { refreshMetrics, sampleMemory } from "./metrics.ts";
 import { fixesFor, planFix, runFix } from "./fixes.ts";
 import { hardlinkEnabled, setHardlinkEnabled } from "./hardlink.ts";
 import { listTrash, restoreTrash, setTrashEnabled, trashEnabled } from "./orphanfix.ts";
+import { stream } from "hono/streaming";
 import { audioFlagEnabled, seedVerdict, setAudioFlagEnabled } from "./audioflag.ts";
 import { seedState } from "./checks/defaultaudio.ts";
 import { connectHook, disconnectHook, hookBase, hookStatus, receive, secretMatches, setHookBase } from "./hooks.ts";
@@ -386,6 +387,20 @@ app.post("/api/fixes/plan", async (c) => {
 /** Carry out a fix the person has confirmed. `expect` is the count shown in the preview. */
 app.post("/api/fixes/run", async (c) => {
   const b = await c.req.json<{ checkId: string; instanceId: string; location: string; expect: number; fixId?: string }>();
+  // With ?stream=1 the answer is one JSON object per line: {line}, as each step happens, then {result} or {error}.
+  if (c.req.query("stream") === "1") {
+    c.header("Content-Type", "application/x-ndjson");
+    c.header("Cache-Control", "no-cache");
+    c.header("X-Accel-Buffering", "no");
+    return stream(c, async (out) => {
+      const send = (ev: unknown) => out.write(`${JSON.stringify(ev)}\n`);
+      try {
+        await send({ result: await runFix(b.checkId, b.instanceId, b.location, Number(b.expect), b.fixId, (line) => { void send({ line }); }) });
+      } catch (e) {
+        await send({ error: (e as Error).message });
+      }
+    });
+  }
   try {
     return c.json(await runFix(b.checkId, b.instanceId, b.location, Number(b.expect), b.fixId));
   } catch (e) {

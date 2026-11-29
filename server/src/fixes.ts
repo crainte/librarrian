@@ -1,6 +1,7 @@
 import { db } from "./db.ts";
 import { get, pool, send, type Kind, type Target } from "./arr.ts";
 import { logEvent } from "./events.ts";
+import { live, withLive, type LiveLine } from "./live.ts";
 import { VISIBLE } from "./findings.ts";
 import { forgetReplacementCache, trackReplacements } from "./replacements.ts";
 import { audioFlagUnavailable, MAX_AUDIO_FLAG, previewAudioFix, seedVerdict, setDefaultAudio } from "./audioflag.ts";
@@ -207,7 +208,8 @@ export async function planFix(check: string, instanceId: string, location: strin
   };
 }
 
-export interface FixResult { ok: boolean; summary: string; lines: { status: "ok" | "failed" | "skipped"; text: string }[] }
+/** `remaining` is how many open findings the group still has after the run. Set by runFix. */
+export interface FixResult { ok: boolean; summary: string; lines: { status: "ok" | "failed" | "skipped"; text: string }[]; remaining?: number }
 
 const running = new Set<string>();
 
@@ -224,7 +226,7 @@ function grabbedFor(history: Hist[]): number | null {
 
 async function replaceFiles(inst: Inst, rows: Row[], location: string, startedAt: string): Promise<FixResult> {
   const t = target(inst);
-  const lines: FixResult["lines"] = [];
+  const lines = live<FixResult["lines"][number]>();
   const done: Row[] = [];
   const searchIds: number[] = [];
   const labels = new Map<number, string>();
@@ -286,7 +288,7 @@ async function replaceFiles(inst: Inst, rows: Row[], location: string, startedAt
 async function searchMissing(inst: Inst, rows: Row[], startedAt: string): Promise<FixResult> {
   const t = target(inst);
   const ids = rows.map((r) => r.subject);
-  const lines: FixResult["lines"] = [];
+  const lines = live<FixResult["lines"][number]>();
   for (let i = 0; i < ids.length; i += 100) {
     const chunk = ids.slice(i, i + 100);
     try {
@@ -310,7 +312,7 @@ async function bazarrSearch(inst: Inst, rows: Row[], location: string, startedAt
   const bz = bazarrInstance();
   if (!bz) throw new Error("No enabled Bazarr instance to ask.");
   const t = target(bz);
-  const lines: FixResult["lines"] = [];
+  const lines = live<FixResult["lines"][number]>();
   const titles = new Map<number, string>();
   for (const r of rows) titles.set(r.mediaId, location);
   for (const [id, label] of titles) {
@@ -370,7 +372,7 @@ async function hardlinkRun(inst: Inst, rows: Row[]): Promise<FixResult> {
  * Carry out a fix. The plan is recomputed here from the database, so what runs is what the findings say now.
  * `expect` is the count the person confirmed; if the group has changed since, nothing runs.
  */
-export async function runFix(check: string, instanceId: string, location: string, expect: number, fixId?: string): Promise<FixResult> {
+export async function runFix(check: string, instanceId: string, location: string, expect: number, fixId?: string, onLine?: (line: LiveLine) => void): Promise<FixResult> {
   const plan = await planFix(check, instanceId, location, fixId);
   if (plan.count !== expect) throw new Error(`This group changed (${plan.count} now, you confirmed ${expect}). Review it again.`);
   const { fix, inst, rows } = resolve(check, instanceId, location, fixId);
@@ -380,12 +382,15 @@ export async function runFix(check: string, instanceId: string, location: string
   // Taken before anything is sent, so every history event the fix causes falls after it.
   const startedAt = new Date().toISOString();
   try {
-    const result = fix.id === "hardlink" ? await hardlinkRun(inst, rows)
-      : fix.id === "default-audio" ? await audioFlagRun(inst, rows)
-      : fix.id.startsWith("orphan-") ? await orphanRun(inst, fix.id, rows, location)
-      : fix.id === "replace-file" ? await replaceFiles(inst, rows, location, startedAt)
-      : fix.id === "search-missing" ? await searchMissing(inst, rows, startedAt)
-      : await bazarrSearch(inst, rows, location, startedAt);
+    for (const step of plan.steps) onLine?.({ status: "cmd", text: step });
+    const work = () => fix.id === "hardlink" ? hardlinkRun(inst, rows)
+      : fix.id === "default-audio" ? audioFlagRun(inst, rows)
+      : fix.id.startsWith("orphan-") ? orphanRun(inst, fix.id, rows, location)
+      : fix.id === "replace-file" ? replaceFiles(inst, rows, location, startedAt)
+      : fix.id === "search-missing" ? searchMissing(inst, rows, startedAt)
+      : bazarrSearch(inst, rows, location, startedAt);
+    const result = onLine ? await withLive(onLine, work) : await work();
+    result.remaining = groupRows(check, instanceId, location).length;
     logEvent("fix", `${plan.name}: ${location}`, {
       instance: inst.name, status: result.ok ? "ok" : "failed",
       detail: [result.summary, ...result.lines.filter((l) => l.status !== "ok").map((l) => l.text)].join(" | ").slice(0, 1500),

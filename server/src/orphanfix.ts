@@ -1,5 +1,6 @@
 import { mkdir, rename, stat } from "node:fs/promises";
 import { db } from "./db.ts";
+import { live } from "./live.ts";
 import { get, send, type Target } from "./arr.ts";
 import { listMaps, mapPath, type PathMap } from "./paths.ts";
 
@@ -87,7 +88,8 @@ export async function importProposals(t: Target, instanceId: string, folder: str
 /** Import the files the arr placed, moving them where it keeps that title's files. Waits briefly for the arr's answer. */
 export async function importFiles(t: Target, instanceId: string, folder: string, rows: OrphanRow[]): Promise<{ lines: OrphanLine[]; done: OrphanRow[] }> {
   const { matches, skipped } = await importProposals(t, instanceId, folder, rows);
-  const lines: OrphanLine[] = [...skipped];
+  const lines = live<OrphanLine>();
+  lines.push(...skipped);
   if (matches.length === 0) return { lines, done: [] };
   const o = ownerOf(instanceId, folder);
   if (!o) throw new Error("The folder no longer matches a single title.");
@@ -138,7 +140,7 @@ export function trashPreview(instanceId: string, rows: OrphanRow[]): { items: st
 /** Move each file into <root>/.librarrian-trash/<date>/<same relative path>. A rename, so nothing is copied or lost, and restorable. */
 export async function trashFiles(instanceId: string, location: string, rows: OrphanRow[]): Promise<{ lines: OrphanLine[]; done: OrphanRow[] }> {
   const maps = listMaps();
-  const lines: OrphanLine[] = [], done: OrphanRow[] = [];
+  const lines = live<OrphanLine>(), done: OrphanRow[] = [];
   const day = new Date().toISOString().slice(0, 10);
   for (const r of rows) {
     const name = base(r.path ?? r.reason);
