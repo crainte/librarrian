@@ -1,6 +1,7 @@
 import { access, constants, link, open, rename, stat, unlink } from "node:fs/promises";
 import { mountTable, onNetworkMount } from "./checks/disk.ts";
 import { db } from "./db.ts";
+import { live } from "./live.ts";
 import { mapPath } from "./paths.ts";
 
 /** The most files one run may touch. Each is read in full twice, so this also bounds how long a run takes. */
@@ -67,7 +68,7 @@ async function prepare(r: LinkRow, instanceId: string, table: ReturnType<typeof 
  */
 export async function hardlinkFiles(instanceId: string, rows: LinkRow[]): Promise<{ lines: LinkLine[]; done: LinkRow[]; freed: number }> {
   const table = mountTable();
-  const lines: LinkLine[] = [], done: LinkRow[] = [];
+  const lines = live<LinkLine>(), done: LinkRow[] = [];
   let freed = 0;
   for (const r of rows) {
     const label = name(r.path ?? r.reason);

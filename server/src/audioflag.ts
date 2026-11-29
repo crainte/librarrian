@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { db } from "./db.ts";
+import { live } from "./live.ts";
 import { listMaps, mapPath } from "./paths.ts";
 import { probeFile, type ProbeAudio, type ProbeResult } from "./probe.ts";
 import { LANG_CODES, UNKNOWN_TRACK } from "./checks/library.ts";
@@ -92,7 +93,7 @@ const logChange = db.prepare("INSERT INTO flag_changes (at, instance_id, path, b
  */
 export async function setDefaultAudio(instanceId: string, rows: AudioRow[]): Promise<{ lines: AudioLine[]; done: AudioRow[] }> {
   const maps = listMaps();
-  const lines: AudioLine[] = [], done: AudioRow[] = [];
+  const lines = live<AudioLine>(), done: AudioRow[] = [];
   for (const r of rows) {
     const label = base(r.path ?? r.reason);
     try {

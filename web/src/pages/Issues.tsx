@@ -5,7 +5,7 @@ import PageHeader from "@/components/PageHeader";
 import { Badge, Button, Card, Empty, FilterRow, FilterSelect, cx } from "@/components/ui";
 import { ago, api } from "@/lib/api";
 import { defaultTrack, isLanguage } from "@/lib/lang";
-import { addIgnore, fetchGroupItems, getTrash, restoreTrash, useActivityKey, type TrashItem, planFix, recheckGroup, removeIgnore, runFix, useGroups, useIgnores, useRuleCounts, type ApiFinding, type FindingGroup, type FixPlan, type FixResult } from "@/lib/data";
+import { addIgnore, fetchGroupItems, getTrash, restoreTrash, useActivityKey, type TrashItem, planFix, recheckGroup, removeIgnore, runFix, useGroups, useIgnores, useRuleCounts, type ApiFinding, type FindingGroup, type FixLine, type FixPlan, type FixResult } from "@/lib/data";
 import { refresh, useInstances } from "@/lib/instances";
 
 const PAGE = 40;
@@ -137,54 +137,16 @@ function headline(g: FindingGroup, why: string | undefined, items: ApiFinding[] 
   return why ?? g.sampleReason;
 }
 
-interface Announcement { id: number; title: string; instance: string; result: FixResult }
-
-/** Results of fixes run on this page. They stay until dismissed, because the group a fix ran on is gone once it worked. */
-function FixResults({ items, dismiss, clear }: { items: Announcement[]; dismiss: (id: number) => void; clear: () => void }) {
-  if (items.length === 0) return null;
-  return (
-    <div className="mb-3 divide-y divide-line rounded-md border border-line bg-surface text-[12px]" role="status" aria-live="polite">
-      {items.map((a) => <FixResultRow key={a.id} a={a} dismiss={dismiss} />)}
-      {items.length > 1 && (
-        <div className="px-3 py-1.5 text-right"><button type="button" onClick={clear} className="text-muted hover:text-fg">Dismiss all</button></div>
-      )}
-    </div>
-  );
-}
-
-function FixResultRow({ a, dismiss }: { a: Announcement; dismiss: (id: number) => void }) {
-  const [open, setOpen] = useState(false);
-  const { result } = a;
-  return (
-    <div className="px-3 py-1.5">
-      <div className="flex items-baseline gap-2">
-        <span className={result.ok ? "text-ok" : "text-bad"} aria-hidden>{result.ok ? "✓" : "✗"}</span>
-        <span className="min-w-0 flex-1 truncate"><span className="font-medium">{a.title}</span> <span className="text-muted">· {a.instance} · {result.summary}</span></span>
-        {result.lines.length > 0 && (
-          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="shrink-0 text-muted hover:text-fg">{open ? "Hide" : "Details"}</button>
-        )}
-        <Link to="/history" className="shrink-0 text-muted hover:text-fg">History</Link>
-        <button type="button" onClick={() => dismiss(a.id)} aria-label="Dismiss" className="shrink-0 text-muted hover:text-fg">✕</button>
-      </div>
-      {open && (
-        <ul className="mt-1.5 max-h-48 overflow-auto pl-5 font-mono text-[11px]">
-          {result.lines.map((l, i) => <li key={`${i}${l.text}`} className={l.status === "failed" ? "text-bad" : l.status === "skipped" ? "text-muted" : ""}>{l.status === "ok" ? "✓" : l.status === "failed" ? "✗" : "–"} {l.text}</li>)}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 type FixState =
   | { step: "idle" }
   | { step: "loading" }
   | { step: "confirm"; plan: FixPlan }
-  | { step: "running"; plan: FixPlan }
+  | { step: "terminal"; plan: FixPlan }
   | { step: "error"; message: string };
 
-/** Preview, confirm, run. Nothing is sent until the person presses the confirm button, which names what it will do. */
-function FixPanel({ g, state, setState, announce }: { g: FindingGroup; state: FixState; setState: (s: FixState) => void; announce: (a: Announcement) => void }) {
-  if (state.step === "idle") return null;
+/** Preview what a fix will do. Nothing is sent until the person presses the confirm button, which names what it will do. */
+function FixPanel({ state, setState, onRun }: { state: FixState; setState: (s: FixState) => void; onRun: (p: FixPlan) => void }) {
+  if (state.step === "idle" || state.step === "terminal") return null;
   const close = () => setState({ step: "idle" });
   const box = "mx-4 mb-3 rounded-md border p-3 text-[12px] ";
   if (state.step === "loading") return <div className={box + "border-line text-muted"}>Working out what this would do</div>;
@@ -192,19 +154,6 @@ function FixPanel({ g, state, setState, announce }: { g: FindingGroup; state: Fi
     return <div className={box + "border-bad/40 bg-bad/5"}><p className="text-bad">{state.message}</p><Button className="mt-2" onClick={close}>Close</Button></div>;
   }
   const p = state.plan;
-  const running = state.step === "running";
-  const go = async () => {
-    setState({ step: "running", plan: p });
-    try {
-      const result = await runFix(g, p.count, p.fixId);
-      // The group usually disappears once its findings are fixed, and a result shown inside the row would go with it.
-      announce({ id: Date.now(), title: `${p.confirmLabel}: ${g.location}`, instance: p.instanceName, result });
-      setState({ step: "idle" });
-      void refresh();
-    } catch (e) {
-      setState({ step: "error", message: (e as Error).message });
-    }
-  };
   return (
     <div className={box + (p.destructive ? "border-bad/40 bg-bad/5" : "border-line bg-surface")}>
       <p className="font-semibold">{p.destructive ? "This deletes files. " : ""}Here is what will happen in {p.instanceName}:</p>
@@ -216,9 +165,53 @@ function FixPanel({ g, state, setState, announce }: { g: FindingGroup; state: Fi
       </ul>
       <ul className="mt-2 list-disc pl-5 text-muted">{p.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
       <div className="mt-3 flex gap-2">
-        <Button variant={p.destructive ? "danger" : "primary"} disabled={running} onClick={go}>{running ? "Working" : p.confirmLabel}</Button>
-        <Button disabled={running} onClick={close}>Cancel</Button>
+        <Button variant={p.destructive ? "danger" : "primary"} onClick={() => onRun(p)}>{p.confirmLabel}</Button>
+        <Button onClick={close}>Cancel</Button>
       </div>
+    </div>
+  );
+}
+
+const MARK = { cmd: "$", ok: "✓", failed: "✗", skipped: "–" } as const;
+const TONE = { cmd: "text-accent", ok: "text-fg", failed: "text-bad", skipped: "text-muted" } as const;
+
+/** The confirm panel turned into a terminal: runs the fix and prints each step as the server reports it. */
+function Terminal({ g, plan, onFinish, onClose }: { g: FindingGroup; plan: FixPlan; onFinish: (r: FixResult) => void; onClose: () => void }) {
+  const [lines, setLines] = useState<FixLine[]>([]);
+  const [result, setResult] = useState<FixResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const started = useRef(false);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    runFix(g, plan.count, plan.fixId, (l) => setLines((x) => [...x, l])).then(
+      (r) => { setResult(r); onFinish(r); },
+      (e: Error) => { setError(e.message); onFinish({ ok: false, summary: e.message, lines: [] }); },
+    );
+    // Runs once per mount; the fix must never be sent twice.
+  }, []);
+  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [lines.length, result, error]);
+  const running = !result && !error;
+  return (
+    <div className="mx-4 mb-3 rounded-md border border-line bg-bg font-mono text-[11px]" role="log" aria-live="polite">
+      <div className="flex items-center justify-between border-b border-line px-3 py-1.5 text-muted">
+        <span className="truncate">$ {plan.name.toLowerCase()} · {plan.instanceName} · {g.location}</span>
+        <span className="shrink-0">{running ? "running" : error || result?.ok === false ? "failed" : "done"}</span>
+      </div>
+      <div className="max-h-64 overflow-auto px-3 py-2">
+        {lines.map((l, i) => <p key={`${i}${l.text}`} className={cx("break-words", TONE[l.status])}><span className="mr-2 text-muted">{MARK[l.status]}</span>{l.text}</p>)}
+        {running && <p className="text-muted">working…</p>}
+        {error && <p className="text-bad">✗ {error}</p>}
+        {result && <p className={cx("mt-1 border-t border-line pt-1", result.ok ? "text-ok" : "text-bad")}>{result.summary}{result.remaining ? ` · ${result.remaining.toLocaleString()} still open in this group` : ""}</p>}
+        <div ref={end} />
+      </div>
+      {!running && (
+        <div className="flex items-center gap-3 border-t border-line px-3 py-1.5">
+          <Button onClick={onClose}>{result?.remaining === 0 ? "Done" : "Close"}</Button>
+          <Link to="/history" className="text-muted hover:text-fg">History</Link>
+        </div>
+      )}
     </div>
   );
 }
@@ -358,12 +351,45 @@ function MoreMenu({ items, label }: { items: MenuItem[]; label: string }) {
   );
 }
 
-function Group({ g, why, focus = false, announce }: { g: FindingGroup; why?: string; focus?: boolean; announce: (a: Announcement) => void }) {
+/** The fix flow of one group: preview, terminal, and leaving once the fix has emptied the group. */
+function useFixFlow(g: FindingGroup, open: boolean, setOpen: (o: boolean) => void, loaded: boolean, load: () => void) {
+  const [fix, setFix] = useState<FixState>({ step: "idle" });
+  // The finished run, kept so the group can stay on screen after its findings are gone, then leave when the person is done.
+  const [finished, setFinished] = useState<FixResult | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const startFix = async (fixId: string) => {
+    setFix({ step: "loading" });
+    try {
+      setFix({ step: "confirm", plan: await planFix(g, fixId) });
+    } catch (e) {
+      setFix({ step: "error", message: (e as Error).message });
+    }
+  };
+  const run = (p: FixPlan) => {
+    setFinished(null);
+    setFix({ step: "terminal", plan: p });
+    setOpen(true);
+    if (!loaded) load();
+  };
+  // Finished with the terminal. A group the fix emptied shrinks to nothing and goes; one with findings left just closes it.
+  const closeTerminal = () => {
+    const gone = finished?.remaining === 0;
+    setFix({ step: "idle" });
+    setFinished(null);
+    if (gone) { setLeaving(true); window.setTimeout(() => void refresh(), 320); return; }
+    if (open) load();
+    void refresh();
+  };
+  return { fix, setFix, finished, setFinished, leaving, startFix, run, closeTerminal };
+}
+
+function Group({ g, why, focus = false }: { g: FindingGroup; why?: string; focus?: boolean }) {
   const [open, setOpen] = useState(focus);
   const [items, setItems] = useState<ApiFinding[] | null>(null);
   const row = useRef<HTMLLIElement>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [fix, setFix] = useState<FixState>({ step: "idle" });
+  const load = () => { setItems(null); fetchGroupItems(g).then((r) => setItems(r.items), (e: Error) => setErr(e.message)); };
+  const { fix, setFix, finished, setFinished, leaving, startFix, run, closeTerminal } = useFixFlow(g, open, setOpen, items !== null, load);
   const [ignoring, setIgnoring] = useState(false);
   const [rechecking, setRechecking] = useState(false);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
@@ -385,15 +411,6 @@ function Group({ g, why, focus = false, announce }: { g: FindingGroup; why?: str
       setRechecking(false);
     }
   };
-  const startFix = async (fixId: string) => {
-    setFix({ step: "loading" });
-    try {
-      setFix({ step: "confirm", plan: await planFix(g, fixId) });
-    } catch (e) {
-      setFix({ step: "error", message: (e as Error).message });
-    }
-  };
-
   // Arriving from a link: open the group, load its files and bring it into view.
   useEffect(() => {
     if (!focus) return;
@@ -403,13 +420,15 @@ function Group({ g, why, focus = false, announce }: { g: FindingGroup; why?: str
   }, []);
 
   const toggle = () => {
+    if (fix.step === "terminal") { if (finished) closeTerminal(); return; }
     const next = !open;
     setOpen(next);
     if (next && !items) fetchGroupItems(g).then((r) => setItems(r.items), (e: Error) => setErr(e.message));
   };
 
   return (
-    <li ref={row} className={cx(focus && "bg-accent/[0.04]")}>
+    <li ref={row} className={cx("grid grid-cols-[minmax(0,1fr)] transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none", leaving ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr]", focus && "bg-accent/[0.04]")}>
+      <div className={cx("min-h-0 min-w-0", leaving && "overflow-hidden")}>
       <div className="flex flex-col hover:bg-raised/40 sm:flex-row sm:items-start">
         <button type="button" onClick={toggle} aria-expanded={open} className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-left">
           <ChevronRight size={14} className={cx("mt-1 shrink-0 text-muted transition", open && "rotate-90")} />
@@ -438,7 +457,8 @@ function Group({ g, why, focus = false, announce }: { g: FindingGroup; why?: str
         </div>
       </div>
       {note && <p className={cx("border-t border-line px-4 py-1.5 text-[11px]", note.bad ? "text-bad" : "text-muted")} role="status">{note.text}</p>}
-      <FixPanel g={g} state={fix} setState={setFix} announce={announce} />
+      <FixPanel state={fix} setState={setFix} onRun={run} />
+      {fix.step === "terminal" && <Terminal g={g} plan={fix.plan} onFinish={setFinished} onClose={closeTerminal} />}
       {ignoring && <IgnorePanel g={g} onClose={() => setIgnoring(false)} />}
       {open && (
         <div className="border-t border-line bg-bg/40 py-3 pl-12 pr-4">
@@ -449,6 +469,7 @@ function Group({ g, why, focus = false, announce }: { g: FindingGroup; why?: str
           {items && g.count > items.length && <p className="mt-2 text-[11px] text-muted">Showing the first {items.length} of {g.count.toLocaleString()}.</p>}
         </div>
       )}
+      </div>
     </li>
   );
 }
@@ -466,8 +487,6 @@ export default function Issues() {
   const { items: allInstances } = useInstances();
   const arrs = allInstances.filter((i) => i.kind === "sonarr" || i.kind === "radarr");
   const [summaries, setSummaries] = useState<Record<string, string>>({});
-  const [announced, setAnnounced] = useState<Announcement[]>([]);
-  const announce = (a: Announcement) => setAnnounced((x) => [a, ...x].slice(0, 8));
   useEffect(() => {
     api<{ id: string; summary: string }[]>("/rules").then((r) => setSummaries(Object.fromEntries(r.map((x) => [x.id, x.summary]))), () => undefined);
   }, []);
@@ -487,7 +506,6 @@ export default function Issues() {
   return (
     <>
       <PageHeader title="Issues" subtitle="Grouped by title, most severe first. Open a group to see each file and why it was raised." />
-      <FixResults items={announced} dismiss={(id) => setAnnounced((x) => x.filter((a) => a.id !== id))} clear={() => setAnnounced([])} />
       {error && <p className="mb-4 rounded-md border border-bad/30 bg-bad/5 px-3 py-2 text-bad">{error}</p>}
       <FilterRow label="Filter issues">
         {counts.length > 0 && (
@@ -510,7 +528,7 @@ export default function Issues() {
           <Empty title="No open issues" hint="Run an audit from the Dashboard. Anything it finds will be listed here." />
         ) : (
           <>
-            <ul className="divide-y divide-line">{data.items.map((g) => <Group key={`${g.checkId}${g.instanceId}${g.location}`} g={g} why={summaries[g.checkId]} announce={announce} focus={focus === g.location && (!check || check === g.checkId)} />)}</ul>
+            <ul className="divide-y divide-line">{data.items.map((g) => <Group key={`${g.checkId}${g.instanceId}${g.location}`} g={g} why={summaries[g.checkId]} focus={focus === g.location && (!check || check === g.checkId)} />)}</ul>
             {total > PAGE && (
               <div className="flex items-center justify-between border-t border-line px-4 py-2 text-muted">
                 <span className="tnum">{offset + 1}–{Math.min(offset + PAGE, total)} of {total} groups</span>

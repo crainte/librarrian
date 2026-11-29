@@ -139,12 +139,44 @@ export interface FixPlan {
   fixId: string; check: string; instanceId: string; location: string; name: string; destructive: boolean; instanceName: string;
   count: number; steps: string[]; warnings: string[]; items: string[]; moreItems: number; confirmLabel: string;
 }
-export interface FixResult { ok: boolean; summary: string; lines: { status: "ok" | "failed" | "skipped"; text: string }[] }
+export interface FixResult { ok: boolean; summary: string; lines: { status: "ok" | "failed" | "skipped"; text: string }[]; remaining?: number }
+export interface FixLine { status: "cmd" | "ok" | "failed" | "skipped"; text: string }
 
 const post = <T,>(path: string, body: unknown) => api<T>(path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
 type GroupKey = Pick<FindingGroup, "checkId" | "instanceId" | "location">;
 export const planFix = (g: GroupKey, fixId: string) => post<FixPlan>("/fixes/plan", { ...g, fixId });
-export const runFix = (g: GroupKey, expect: number, fixId: string) => post<FixResult>("/fixes/run", { ...g, expect, fixId });
+/** Read a streamed fix response: one JSON object per line, {line} as steps happen, then {result} or {error}. */
+export async function readFixStream(body: ReadableStream<Uint8Array>, onLine: (l: FixLine) => void): Promise<FixResult> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let result: FixResult | null = null;
+  const handle = (raw: string) => {
+    if (!raw.trim()) return;
+    const ev = JSON.parse(raw) as { line?: FixLine; result?: FixResult; error?: string };
+    if (ev.error) throw new Error(ev.error);
+    if (ev.line) onLine(ev.line);
+    if (ev.result) result = ev.result;
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const parts = buf.split("\n");
+    buf = parts.pop() ?? "";
+    for (const part of parts) handle(part);
+  }
+  handle(buf);
+  if (!result) throw new Error("The connection closed before the fix finished. Check History to see what happened.");
+  return result;
+}
+
+/** Carry out a fix and report each line as the server produces it. Resolves with the final result. */
+export async function runFix(g: GroupKey, expect: number, fixId: string, onLine: (l: FixLine) => void): Promise<FixResult> {
+  const res = await fetch("/api/fixes/run?stream=1", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...g, expect, fixId }) });
+  if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+  return readFixStream(res.body, onLine);
+}
 
 export interface Ignore { id: number; checkId: string; title: string | null; location: string; note: string; createdAt: string; instanceName: string; hidden: number }
 export function useIgnores() {
