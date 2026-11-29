@@ -9,6 +9,7 @@ import { recheckFolder } from "./recheck.ts";
 import { hardlinkFiles, hardlinkUnavailable, MAX_HARDLINK } from "./hardlink.ts";
 import { forgetSubtitleCache, startSubtitleSearch } from "./subtitles.ts";
 import { pickBatch, type Batch } from "./searches.ts";
+import { seedState } from "./checks/defaultaudio.ts";
 
 /** What a fix is allowed to touch. Anything not listed here cannot be started from the UI. */
 interface FixDef {
@@ -31,7 +32,7 @@ export const FIXES: FixDef[] = [
   { id: "orphan-import", checks: ["orphan-file"], button: "Import", destructive: false, kinds: ["sonarr", "radarr"] },
   { id: "orphan-rescan", checks: ["orphan-file"], button: "Rescan", destructive: false, kinds: ["sonarr", "radarr"] },
   { id: "orphan-trash", checks: ["orphan-file"], button: "Move to trash", destructive: false, kinds: ["sonarr", "radarr"], unavailable: trashUnavailable },
-  { id: "replace-file", checks: ["original-audio", "no-subtitles"], button: "Replace", destructive: true, kinds: ["sonarr", "radarr"] },
+  { id: "replace-file", checks: ["original-audio", "default-audio", "no-subtitles"], button: "Replace", destructive: true, kinds: ["sonarr", "radarr"] },
 ];
 
 /** Every fix offered for a rule, in the order the buttons appear. */
@@ -128,8 +129,14 @@ export async function planFix(check: string, instanceId: string, location: strin
       `If ${arr} finds nothing, those ${media}s stay missing until something turns up.`,
       check === "no-subtitles"
         ? "The replacement is chosen by your quality profile and may also come without subtitles, in which case it is flagged again. Prefer a release with subtitles by blocklisting or adjusting profiles in the arr if needed."
-        : "If the title's original language is wrong in the arr, fix that first, or the replacement may be flagged too.",
+        : check === "default-audio"
+          ? "The replacement is chosen by your quality profile. If that release also starts in the wrong language it is flagged again; \"Fix default audio\" changes the flag in a file you keep instead."
+          : "If the title's original language is wrong in the arr, fix that first, or the replacement may be flagged too.",
     ];
+    const seeded = rows.filter((r) => seedState(inst.id, r.subject).state === "linked").length;
+    if (seeded > 0) {
+      warnings.push(`${plural(seeded, "file")} ${seeded === 1 ? "is" : "are"} hardlinked to a seeding torrent. Deleting the library file leaves the torrent's own copy seeding, but a tool that removes torrents with no library link (such as qbit_manage) may remove it.`);
+    }
     confirmLabel = `Delete ${plural(rows.length, "file")} and search`;
   } else if (fix.id === "hardlink") {
     if (rows.length > MAX_HARDLINK) throw new Error(`This group has ${rows.length} files. One run is limited to ${MAX_HARDLINK}.`);
