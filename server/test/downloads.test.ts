@@ -74,6 +74,17 @@ test("cinema-only films need a long run, and never count while a home date is pe
   assert.equal(releasedReason(movie({ inCinemas: ago(200 * DAY), digitalRelease: new Date(NOW + 10 * DAY).toISOString() }), NOW), null);
 });
 
+test("a movie the arr still calls announced is not out, whatever its dates say", () => {
+  // A release date that was moved: Radarr listed a past cinema date, then corrected it. The status is the arr's own word.
+  assert.equal(releasedReason(movie({ status: "announced", inCinemas: ago(200 * DAY) }), NOW), null);
+  assert.equal(releasedReason(movie({ status: "announced", digitalRelease: ago(30 * DAY) }), NOW), null);
+});
+
+test("a movie the arr calls released keeps the usual rules", () => {
+  assert.match(releasedReason(movie({ status: "released", inCinemas: ago(200 * DAY) }), NOW) ?? "", /no home release date/);
+  assert.match(releasedReason(movie({ status: "inCinemas", digitalRelease: ago(5 * DAY) }), NOW) ?? "", /digitally/);
+});
+
 test("a movie with no dates at all is not searched", () => {
   assert.equal(releasedReason(movie({}), NOW), null);
 });
