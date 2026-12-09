@@ -133,6 +133,8 @@ async function missingEpisodes(t: Target, inQueue: Set<number>, nowMs: number): 
 interface Movie {
   id: number; title: string; year?: number; monitored: boolean; hasFile: boolean; isAvailable: boolean; lastSearchTime?: string;
   inCinemas?: string; digitalRelease?: string; physicalRelease?: string;
+  /** The arr's own verdict: "announced" (not out yet), "inCinemas" or "released". */
+  status?: string;
 }
 
 /** Days after a home release (digital or disc) before a search is worth making: releases take a little while to reach trackers. */
@@ -146,6 +148,8 @@ const CINEMA_ONLY_DAYS = 120;
  * Returns the human reason when it is out, or null when it should not be searched.
  */
 export function releasedReason(m: Movie, nowMs: number): string | null {
+  // The arr says it is not out. A past date alongside that is stale or a placeholder (release dates get moved), so it is not trusted.
+  if (m.status === "announced") return null;
   const past = (iso: string | undefined, days: number) => (iso ? nowMs - Date.parse(iso) >= days * DAY : false);
   if (past(m.digitalRelease, HOME_RELEASE_GRACE_DAYS)) return `Released digitally ${day(m.digitalRelease)}`;
   if (past(m.physicalRelease, HOME_RELEASE_GRACE_DAYS)) return `Released on disc ${day(m.physicalRelease)}`;
