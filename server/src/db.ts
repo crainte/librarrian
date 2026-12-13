@@ -13,10 +13,10 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS instances (
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('sonarr','radarr','bazarr','qbittorrent')),
+  kind       TEXT NOT NULL CHECK (kind IN ('sonarr','radarr','bazarr','qbittorrent','rtorrent')),
   name       TEXT NOT NULL,
   url        TEXT NOT NULL DEFAULT '',
-  api_key    TEXT NOT NULL DEFAULT '',          -- API key, or the password for qBittorrent
+  api_key    TEXT NOT NULL DEFAULT '',          -- API key, or the password for a torrent client
   username   TEXT NOT NULL DEFAULT '',
   enabled    INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -235,6 +235,26 @@ if (!instanceSql.includes("qbittorrent")) {
     );
     INSERT INTO instances_new (id, kind, name, url, api_key, username, enabled, created_at)
       SELECT id, kind, name, url, api_key, ${hasUsername ? "username" : "''"}, enabled, created_at FROM instances;
+    DROP TABLE instances;
+    ALTER TABLE instances_new RENAME TO instances;
+    COMMIT;`);
+  db.exec("PRAGMA foreign_keys = ON");
+}
+
+// Migration: rTorrent joined as a torrent client, which widens the kind CHECK. Same rebuild, with its own backup.
+if (!String((db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'instances'").get() as { sql: string }).sql).includes("rtorrent")) {
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  copyFileSync(path, `${path}.before-rtorrent`);
+  db.exec("PRAGMA foreign_keys = OFF");
+  db.exec(`BEGIN;
+    CREATE TABLE instances_new (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('sonarr','radarr','bazarr','qbittorrent','rtorrent')),
+      name TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    INSERT INTO instances_new (id, kind, name, url, api_key, username, enabled, created_at)
+      SELECT id, kind, name, url, api_key, username, enabled, created_at FROM instances;
     DROP TABLE instances;
     ALTER TABLE instances_new RENAME TO instances;
     COMMIT;`);

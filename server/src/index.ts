@@ -16,6 +16,7 @@ import { searchLimits, searchQueue, setExcluded, setSearchLimits } from "./searc
 import { listSubtitleSearches } from "./subtitles.ts";
 import { backfillPastReplacements, listReplacements } from "./replacements.ts";
 import { resetQbitSessions } from "./qbit.ts";
+import { isTorrentKind } from "./torrents.ts";
 import { awards, record, recordAwards } from "./awards.ts";
 import { refreshMetrics, sampleMemory } from "./metrics.ts";
 import { fixesFor, planFix, runFix } from "./fixes.ts";
@@ -30,8 +31,8 @@ import { isAuditing } from "./audit.ts";
 import { changePassword, disableAuth, enableAuth, guard, login, logout, setup, status as authStatus } from "./auth.ts";
 import { listMaps, saveMaps, verifyMaps, type PathMap } from "./paths.ts";
 
-const KINDS: Kind[] = ["sonarr", "radarr", "bazarr", "qbittorrent"];
-const LABELS: Record<Kind, string> = { sonarr: "Sonarr", radarr: "Radarr", bazarr: "Bazarr", qbittorrent: "qBittorrent" };
+const KINDS: Kind[] = ["sonarr", "radarr", "bazarr", "qbittorrent", "rtorrent"];
+const LABELS: Record<Kind, string> = { sonarr: "Sonarr", radarr: "Radarr", bazarr: "Bazarr", qbittorrent: "qBittorrent", rtorrent: "rTorrent" };
 const app = new Hono();
 
 app.onError((e, c) => c.json({ error: e.message }, 500));
@@ -125,7 +126,7 @@ app.patch("/api/instances/:id", async (c) => {
       b.name !== undefined && b.name !== before.name && `name "${before.name}" to "${b.name}"`,
       b.url !== undefined && b.url.trim() !== before.url && "URL",
       b.username !== undefined && b.username.trim() !== before.username && "username",
-      b.apiKey && (before.kind === "qbittorrent" ? "password" : "API key"),
+      b.apiKey && (isTorrentKind(before.kind) ? "password" : "API key"),
       b.enabled !== undefined && Boolean(before.enabled) !== b.enabled && (b.enabled ? "enabled" : "disabled"),
     ].filter(Boolean);
     if (changed.length) logEvent("instance", "Changed instance", { detail: changed.join(", "), instance: b.name ?? before.name });
@@ -203,9 +204,9 @@ app.get("/api/job-types", (c) => {
     ...t,
     manualOnly: "manualOnly" in t,
     // Only Sonarr and Radarr are audited; Bazarr can be synced; qBittorrent is only read on demand.
-    instances: rows.filter((r) => r.enabled && (t.id === "sync" ? r.kind !== "qbittorrent" : (r.kind === "sonarr" || r.kind === "radarr"))).map((r) => ({ id: r.id, name: r.name, kind: r.kind })),
+    instances: rows.filter((r) => r.enabled && (t.id === "sync" ? !isTorrentKind(r.kind) : (r.kind === "sonarr" || r.kind === "radarr"))).map((r) => ({ id: r.id, name: r.name, kind: r.kind })),
     // The latest run on each instance, so one instance's result never hides another's.
-    runs: rows.filter((r) => r.enabled && (t.id === "sync" ? r.kind !== "qbittorrent" : (r.kind === "sonarr" || r.kind === "radarr"))).flatMap((r) => {
+    runs: rows.filter((r) => r.enabled && (t.id === "sync" ? !isTorrentKind(r.kind) : (r.kind === "sonarr" || r.kind === "radarr"))).flatMap((r) => {
       const j = db.prepare(`SELECT status, summary, error, started_at AS startedAt, finished_at AS finishedAt FROM jobs
                             WHERE kind = ? AND instance_id = ? ORDER BY id DESC LIMIT 1`).get(t.id === "refresh" ? "audit" : t.id, r.id);
       return j ? [{ instanceId: r.id, instanceName: r.name, ...j }] : [];

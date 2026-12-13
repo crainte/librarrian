@@ -31,7 +31,7 @@ export const RULES: RuleDef[] = [
     needs: "A path mapping, a readable library mount and a synced library." },
   { id: "not-hardlinked", group: "Storage", severity: "low", name: "Library copy not hardlinked",
     summary: "A library file has the same content as a torrent but is a separate copy, so the data is stored twice. Only files whose size matches a torrent file exactly are compared, and nothing is judged where the mount cannot show real inode numbers.",
-    needs: "A connected qBittorrent, a path mapping for its download folder, and direct-disk or serverino mounts." },
+    needs: "A connected torrent client (qBittorrent or rTorrent), a path mapping for its download folder, and direct-disk or serverino mounts." },
   { id: "original-audio", group: "Audio", severity: "high", name: "No original-language audio",
     summary: "The file has no audio track in the title's original language (Japanese for anime, Korean for K-drama). Untagged tracks are never flagged.",
     needs: "A synced library." },

@@ -3,7 +3,8 @@ import { db } from "../db.ts";
 import { pool } from "../arr.ts";
 import { recordFindings, type NewFinding } from "../findings.ts";
 import { listMaps, mapPath } from "../paths.ts";
-import { qbitAllTorrents, qbitFiles, torrentState, type Torrent } from "../qbit.ts";
+import { allTorrents, CLIENT_NAME, torrentFiles, torrentState, type Torrent } from "../torrents.ts";
+import type { Kind } from "../arr.ts";
 import { ruleSeverity } from "../rules.ts";
 import { mountOf, mountTable, onNetworkMount } from "./disk.ts";
 
@@ -57,9 +58,10 @@ interface Lib { ext_id: number; media_ext_id: number; path: string; local: strin
  * its own copy. Reads only. Where inode numbers cannot be trusted nothing is reported for that file.
  */
 export async function hardlinkChecks(id: string, now: string): Promise<string> {
-  const q = db.prepare("SELECT url, api_key, username FROM instances WHERE kind = 'qbittorrent' AND enabled = 1 ORDER BY created_at LIMIT 1").get();
-  if (!q) throw new Error("No enabled qBittorrent instance (Settings).");
-  const target = { kind: "qbittorrent" as const, url: String(q.url ?? ""), apiKey: String(q.api_key ?? ""), username: String(q.username ?? "") };
+  const q = db.prepare("SELECT kind, url, api_key, username FROM instances WHERE kind IN ('qbittorrent', 'rtorrent') AND enabled = 1 ORDER BY created_at LIMIT 1").get();
+  if (!q) throw new Error("No enabled torrent client (qBittorrent or rTorrent) in Settings.");
+  const client = q.kind === "rtorrent" ? CLIENT_NAME.rtorrent : CLIENT_NAME.qbittorrent;
+  const target = { kind: String(q.kind) as Kind, url: String(q.url ?? ""), apiKey: String(q.api_key ?? ""), username: String(q.username ?? "") };
   const maps = listMaps();
 
   const lib: Lib[] = [];
@@ -73,11 +75,11 @@ export async function hardlinkChecks(id: string, now: string): Promise<string> {
   const bySize = new Map<number, Lib[]>();
   for (const f of lib) bySize.set(f.size, [...(bySize.get(f.size) ?? []), f]);
 
-  const torrents = await qbitAllTorrents(target);
-  if (torrents.length === 0) throw new Error("qBittorrent lists no torrents, so nothing was checked.");
+  const torrents = await allTorrents(target);
+  if (torrents.length === 0) throw new Error(`${client} lists no torrents, so nothing was checked.`);
   const reachable = torrents.filter((t) => mapPath(t.save_path + "/x", maps) !== null);
   if (reachable.length === 0) {
-    throw new Error(`No path mapping covers qBittorrent's download folder (${torrents[0].save_path}). Add one in Settings, Library paths.`);
+    throw new Error(`No path mapping covers ${client}'s download folder (${torrents[0].save_path}). Add one in Settings, Library paths.`);
   }
 
   const table = mountTable();
@@ -90,9 +92,9 @@ export async function hardlinkChecks(id: string, now: string): Promise<string> {
   let compared = 0, untrusted = 0, unreadable = 0, ambiguous = 0, copies = 0;
 
   await pool(reachable, 4, async (t: Torrent) => {
-    let files: Awaited<ReturnType<typeof qbitFiles>>;
+    let files: Awaited<ReturnType<typeof torrentFiles>>;
     try {
-      files = await qbitFiles(target, t.hash);
+      files = await torrentFiles(target, t);
     } catch {
       unreadable++;
       return;

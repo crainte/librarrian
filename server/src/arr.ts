@@ -1,4 +1,4 @@
-export type Kind = "sonarr" | "radarr" | "bazarr" | "qbittorrent";
+export type Kind = "sonarr" | "radarr" | "bazarr" | "qbittorrent" | "rtorrent";
 
 export interface Target { kind: Kind; url: string; apiKey: string; username?: string }
 

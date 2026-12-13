@@ -1,6 +1,6 @@
 import { db } from "./db.ts";
 import { get, pool, testConnection, type Kind, type Target } from "./arr.ts";
-import { qbitVersion } from "./qbit.ts";
+import { clientVersion, isTorrentKind } from "./torrents.ts";
 
 const running = new Set<string>();
 
@@ -20,7 +20,7 @@ const setState = (id: string, patch: Record<string, string | number | null>) => 
 
 export async function testInstance(id: string, t: Target) {
   try {
-    const version = t.kind === "qbittorrent" ? await qbitVersion(t) : await testConnection(t);
+    const version = isTorrentKind(t.kind) ? await clientVersion(t) : await testConnection(t);
     setState(id, { reachable: 1, version, error: null, tested_at: new Date().toISOString() });
   } catch (e) {
     setState(id, { reachable: 0, error: (e as Error).message, tested_at: new Date().toISOString() });
@@ -54,7 +54,7 @@ async function run(id: string, t: Target) {
   await testInstance(id, t);
   const st = db.prepare("SELECT reachable, error FROM instance_state WHERE instance_id = ?").get(id) as any;
   if (!st.reachable) throw new Error(st.error ?? "Unreachable");
-  if (t.kind === "qbittorrent") return;   // nothing to sync: it is only read when following a replacement
+  if (isTorrentKind(t.kind)) return;   // nothing to sync: it is only read when following a replacement
   if (t.kind !== "bazarr") await syncRootFolders(id, t);
   if (t.kind === "sonarr") return syncSonarr(id, t);
   if (t.kind === "radarr") return syncRadarr(id, t);

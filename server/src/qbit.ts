@@ -76,6 +76,8 @@ export const qbitVersion = async (t: Target) => (await request(t, "/api/v2/app/v
 export interface Torrent {
   hash: string; name: string; state: string; progress: number; ratio: number; uploaded: number; size: number;
   num_seeds: number; seeding_time: number; tags: string; category: string; dlspeed: number; eta: number; save_path: string;
+  /** Set by the rTorrent client: whether the torrent is a folder of files, which decides how its files are named. */
+  multi?: boolean;
 }
 
 /** Torrents by hash (any case). Returns an empty list for no hashes. */

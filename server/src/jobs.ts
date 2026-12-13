@@ -3,6 +3,7 @@ import { auditInstance, isAuditing } from "./audit.ts";
 import { arrChecks } from "./checks/downloads.ts";
 import { ruleEnabled } from "./rules.ts";
 import { syncInstance } from "./sync.ts";
+import { isTorrentKind } from "./torrents.ts";
 import type { Kind, Target } from "./arr.ts";
 import { logEvent } from "./events.ts";
 import { searchMissingSweep } from "./fixes.ts";
@@ -57,7 +58,7 @@ export const runSearchMissing = (id: string, trigger: Trigger = "manual") => rec
 /** Refresh one instance: sync, then audit only if the sync succeeded. Bazarr has nothing to audit. */
 export async function refreshInstance(id: string, t: Target, trigger: Trigger = "manual") {
   const synced = await runSync(id, t, trigger);
-  if (synced && t.kind !== "bazarr" && t.kind !== "qbittorrent") await runAudit(id, t, trigger);
+  if (synced && t.kind !== "bazarr" && !isTorrentKind(t.kind)) await runAudit(id, t, trigger);
 }
 
 export function recentJobs(limit = 50) {
@@ -78,7 +79,7 @@ export type JobId = (typeof JOB_IDS)[number];
  */
 export function startJobs(type: JobId, trigger: Trigger, only?: string): number {
   const rows = db.prepare("SELECT id, kind, url, api_key, username FROM instances WHERE enabled = 1").all()
-    .filter((r) => (!only || r.id === only) && (type === "sync" || type === "refresh" ? r.kind !== "qbittorrent" : r.kind === "sonarr" || r.kind === "radarr"));
+    .filter((r) => (!only || r.id === only) && (type === "sync" || type === "refresh" ? !isTorrentKind(String(r.kind)) : r.kind === "sonarr" || r.kind === "radarr"));
   for (const r of rows) {
     const id = String(r.id);
     const t: Target = { kind: r.kind as Kind, url: String(r.url ?? ""), apiKey: String(r.api_key ?? ""), username: String(r.username ?? "") };
