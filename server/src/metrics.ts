@@ -1,6 +1,7 @@
 import { statfsSync } from "node:fs";
 import { db } from "./db.ts";
-import { qbitAllTorrents } from "./qbit.ts";
+import { allTorrents } from "./torrents.ts";
+import type { Kind } from "./arr.ts";
 
 const SET = db.prepare("INSERT INTO metrics (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at");
 const PEAK = db.prepare("INSERT INTO metrics (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = MAX(value, excluded.value), at = excluded.at WHERE excluded.value > value");
@@ -37,14 +38,14 @@ function sampleDisk(): string | null {
   return null;
 }
 
-/** Torrent totals from every enabled qBittorrent. A failure keeps the last numbers. */
+/** Torrent totals from every enabled torrent client. A failure keeps the last numbers. */
 async function sampleTorrents(): Promise<string | null> {
-  const targets = db.prepare("SELECT url, api_key, username FROM instances WHERE kind = 'qbittorrent' AND enabled = 1").all();
+  const targets = db.prepare("SELECT url, kind, api_key, username FROM instances WHERE kind IN ('qbittorrent', 'rtorrent') AND enabled = 1").all();
   if (targets.length === 0) return null;
   let zero = 0, uploaded = 0, best = 0, count = 0, paying = 0, seedSecs = 0, priv = 0;
   try {
     for (const q of targets) {
-      for (const t of await qbitAllTorrents({ kind: "qbittorrent", url: String(q.url), apiKey: String(q.api_key ?? ""), username: String(q.username ?? "") })) {
+      for (const t of await allTorrents({ kind: String(q.kind) as Kind, url: String(q.url), apiKey: String(q.api_key ?? ""), username: String(q.username ?? "") })) {
         count++;
         if ((t.uploaded || 0) === 0) zero++;
         uploaded += t.uploaded || 0;

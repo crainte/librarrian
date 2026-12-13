@@ -1,10 +1,10 @@
 import { db } from "./db.ts";
 import { get, type Kind, type Target } from "./arr.ts";
-import { qbitTorrents, torrentState } from "./qbit.ts";
+import { isTorrentKind, torrentsByHash, torrentState } from "./torrents.ts";
 
 /**
  * Following replacements. When a fix asks an arr to search for something, one row per episode or movie is recorded here.
- * Where each one has got to is read live from the arr's download queue and history, then enriched from qBittorrent.
+ * Where each one has got to is read live from the arr's download queue and history, then enriched from the torrent client.
  * Nothing in this file writes to an arr or to qBittorrent.
  */
 
@@ -199,16 +199,16 @@ async function loadReplacements(): Promise<Listing> {
     });
   }
 
-  // Torrent details from qBittorrent, for anything whose download id is a torrent hash.
+  // Torrent details from the torrent client, for anything whose download id is a torrent hash.
   const hashes = [...new Set([...statusOf.values()].map((s) => s.downloadId).filter((d): d is string => !!d && HASH.test(d)))];
   const torrents = new Map<string, TorrentView>();
   if (hashes.length > 0) {
     for (const q of insts.values()) {
-      if (q.kind !== "qbittorrent") continue;
+      if (!isTorrentKind(q.kind)) continue;
       const enabled = db.prepare("SELECT enabled FROM instances WHERE id = ?").get(q.id);
       if (!enabled || !enabled.enabled) continue;
       try {
-        for (const x of await qbitTorrents({ kind: q.kind, url: q.url, apiKey: q.api_key, username: q.username }, hashes)) {
+        for (const x of await torrentsByHash({ kind: q.kind, url: q.url, apiKey: q.api_key, username: q.username }, hashes)) {
           torrents.set(x.hash.toLowerCase(), { name: x.name, state: torrentState(x.state), progress: x.progress, ratio: x.ratio, uploaded: x.uploaded, seedingSecs: x.seeding_time, seeds: x.num_seeds, tags: x.tags, instanceName: q.name });
         }
       } catch (e) {

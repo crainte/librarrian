@@ -10,7 +10,7 @@ web
 Web: Vite + React 19 + TypeScript + Tailwind v4. Server: Hono on Node 26 with `node:sqlite`. Development runs via `docker compose up` (Podman) with hot reload; production is one container (see README).
 
 ## Users
-A single self-hoster (the author) running a media stack on an Unraid server: Sonarr, Radarr, Bazarr, qBittorrent, Jellyfin and more. Libraries are SMB-mounted locally under `/mnt/tower/` (anime, movies, television, torrent) for development. Opens the app to see library health, find what needs attention, fix it, and watch what scheduled automation did.
+A single self-hoster (the author) running a media stack on an Unraid server: Sonarr, Radarr, Bazarr, a torrent client (qBittorrent, now rTorrent), Jellyfin and more. Libraries are SMB-mounted locally under `/mnt/tower/` (anime, movies, television, torrent) for development. Opens the app to see library health, find what needs attention, fix it, and watch what scheduled automation did.
 
 ## Product Purpose
 A librarian for a self-hosted media library. It compares what the files actually contain with what Sonarr/Radarr believe, surfaces problems accurately, and directs the user to a prioritized to-do list ("Fix issues here"). Success: the user can tell at a glance whether the library is healthy, how far an audit has progressed, and exactly what needs their attention, without wading through noise.
@@ -20,7 +20,7 @@ Health-first, not findings-dump. Librarrian leads with overall and per-instance 
 
 ## Operating Context
 - Supports N Sonarr instances and N Radarr instances, each with name, URL, API key, enabled flag.
-- Also talks to Bazarr (subtitles) and qBittorrent (seeding state, read-only). Jellyfin is not integrated.
+- Also talks to Bazarr (subtitles) and a torrent client, qBittorrent or rTorrent (seeding state, read-only). Jellyfin is not integrated.
 - Development reads the library over an SMB mount at `/mnt/tower` (read-only); production runs on Unraid with direct disk access.
 - Deployed as one container alongside the Unraid stack.
 

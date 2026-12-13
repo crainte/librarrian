@@ -34,7 +34,7 @@ hardlink. The ones that change files themselves are off until you switch them on
 - **Issues:** findings grouped by title, with Fix, Recheck, Ignore and Open in the arr.
 - **Backfill:** a small, ordered batch of missing items searched on a schedule, with a per-item cooldown and a limit on
   tries, so trackers are not flooded. Never searches anything that has not been released.
-- **Replacements:** what happened after a fix: searching, downloading, imported, or nothing found, with seeding state from qBittorrent.
+- **Replacements:** what happened after a fix: searching, downloading, imported, or nothing found, with seeding state from qBittorrent or rTorrent.
 - **Jobs and History:** run or schedule jobs (cron, UTC); every action and every webhook received is logged.
 - **Webhooks:** Sonarr and Radarr tell Librarrian when something changes, so a finding clears soon after the file is fixed.
 - **Awards:** a pile of joke achievements computed from your library. Purely for fun.
@@ -78,7 +78,7 @@ docker compose up -d        # web on :5173 (Vite, hot reload), api on :3000 (tsx
 
 - One shared password (scrypt), session cookie (HttpOnly, SameSite=Lax), login slow-down after repeated failures,
   and cross-site writes refused. It can be turned off in Settings when something else guards the address.
-- API keys and the qBittorrent password are stored in the database in plain text, and never sent back to the browser.
+- API keys and the torrent client password are stored in the database in plain text, and never sent back to the browser.
   Protect the `/data` volume.
 - Webhook addresses contain a secret and can be rotated. They are the one route open without a session.
 - Use HTTPS (a reverse proxy) on anything but a trusted network.

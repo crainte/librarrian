@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type Kind = "sonarr" | "radarr" | "bazarr" | "qbittorrent";
+export type Kind = "sonarr" | "radarr" | "bazarr" | "qbittorrent" | "rtorrent";
 
 export interface Instance {
   id: string;

@@ -10,7 +10,7 @@ import PageHeader from "@/components/PageHeader";
 import { Badge, Button, Card, CardHeader, Empty, Field, Toggle } from "@/components/ui";
 import { instances, useInstances, type Instance, type Kind } from "@/lib/instances";
 
-const placeholder: Record<Kind, string> = { sonarr: "http://tower:8989", radarr: "http://tower:7878", bazarr: "http://tower:6767", qbittorrent: "http://tower:8080" };
+const placeholder: Record<Kind, string> = { sonarr: "http://tower:8989", radarr: "http://tower:7878", bazarr: "http://tower:6767", qbittorrent: "http://tower:8080", rtorrent: "http://tower:8080/RPC2" };
 
 function ConnBadge({ i }: { i: Instance }) {
   if (i.reachable === null) return <Badge>Not tested</Badge>;
@@ -22,7 +22,7 @@ function InstanceRow({ i }: { i: Instance }) {
   const [url, setUrl] = useState(i.url);
   const [username, setUsername] = useState(i.username);
   const [key, setKey] = useState("");
-  const qbit = i.kind === "qbittorrent";
+  const qbit = i.kind === "qbittorrent" || i.kind === "rtorrent";   // torrent clients log in with a username and password
   const [busy, setBusy] = useState<"test" | "sync" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const dirty = name !== i.name || url !== i.url || key !== "" || username !== i.username;
@@ -59,7 +59,7 @@ function InstanceRow({ i }: { i: Instance }) {
       </div>
       {qbit && (
         <div className="grid gap-3 md:grid-cols-2">
-          <Field label="Username" autoComplete="off" value={username} placeholder="Leave empty if this address is whitelisted" onChange={(e) => setUsername(e.target.value)} />
+          <Field label="Username" autoComplete="off" value={username} placeholder={i.kind === "rtorrent" ? "Leave empty if it has no login" : "Leave empty if this address is whitelisted"} onChange={(e) => setUsername(e.target.value)} />
           <Field
             label="Password" type="password" autoComplete="off" value={key}
             placeholder={i.hasKey ? "Saved. Type to replace" : ""}
@@ -117,6 +117,7 @@ export default function Settings() {
       <Section kind="radarr" title="Radarr" />
       <Section kind="bazarr" title="Bazarr" />
       <Section kind="qbittorrent" title="qBittorrent" hint="Read-only. Used to show whether a replacement is downloading or seeding. Librarrian never changes anything in qBittorrent." />
+      <Section kind="rtorrent" title="rTorrent" hint="Read-only, over XML-RPC (the /RPC2 address Sonarr and Radarr use). Used the same way as qBittorrent. Librarrian never changes anything in rTorrent." />
       <SearchLimitsCard />
       <FeaturesCard />
       <WebhooksCard />
