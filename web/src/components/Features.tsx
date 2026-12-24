@@ -35,6 +35,13 @@ export default function FeaturesCard() {
         </div>
         <p className="mt-1 text-muted">Moves unknown videos into a hidden .librarrian-trash folder inside the library root. Nothing is deleted, and each file can be restored from Issues. Needs write access to the library.</p>
       </div>
+      <div className="border-t border-line px-4 py-3">
+        <div className="flex items-center gap-3">
+          <Toggle checked={f?.torrentRemove ?? false} onChange={(v) => void set({ torrentRemove: v })} label="Torrent removal" />
+          <span className="font-semibold">Torrent removal</span>
+        </div>
+        <p className="mt-1 text-muted">Removes torrents that match your cleanup rules from rTorrent. Downloaded files stay on disk. Each torrent is checked against rTorrent again just before it is removed, and a run removes at most 25.</p>
+      </div>
       {err && <p className="px-4 pb-3 text-bad">{err}</p>}
     </Card>
   );

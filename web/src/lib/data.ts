@@ -7,6 +7,8 @@ export interface ApiFinding {
   severity: "critical" | "high" | "medium" | "low"; title: string; location: string; reason: string; path: string | null;
   firstSeen: string; resolvedAt: string | null; link: string | null;
   probe: null | ProbeResult;
+  /** Torrent cleanup only: the saved audit facts. Null fields are unknown, not zero. */
+  torrent: null | { ratio: number | null; ageDays: number | null; label: string | null; matchedRules: string[] };
   /** Default-audio findings only: is a torrent sharing the file, and would the fix change it. */
   audioFix: null | { seed: "linked" | "copy" | "none" | "unknown"; torrent: string | null; fixable: boolean; why: string | null };
   details: null | {
@@ -52,6 +54,28 @@ export const saveWebhookBase = (baseUrl: string) =>
   api<{ baseUrl: string }>("/webhooks", { method: "PUT", body: JSON.stringify({ baseUrl }), headers: { "Content-Type": "application/json" } });
 export const connectWebhook = (id: string) => api<{ result: string }>(`/webhooks/${id}/connect`, { method: "POST" });
 export const removeWebhook = (id: string) => api<{ removed: boolean }>(`/webhooks/${id}`, { method: "DELETE" });
+
+export interface LanguageProfile { instanceId: string; instanceName: string; profileId: number; profileName: string; language: string | null }
+export const getLanguageProfiles = () => api<LanguageProfile[]>("/language-profiles");
+export async function saveLanguageProfile(profile: Pick<LanguageProfile, "instanceId" | "profileId" | "language">): Promise<void> {
+  const res = await fetch("/api/language-profiles", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(profile) });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+}
+
+export type RTorrentAuditField = "ratio" | "ageDays" | "sizeGiB" | "label" | "tracker" | "state";
+export type RTorrentAuditOperator = "gte" | "lte" | "eq" | "neq";
+export interface RTorrentAuditCondition { type: "condition"; field: RTorrentAuditField; operator: RTorrentAuditOperator; value: number | string }
+export interface RTorrentAuditGroup { type: "group"; mode: "all" | "any"; children: RTorrentAuditNode[] }
+export type RTorrentAuditNode = RTorrentAuditCondition | RTorrentAuditGroup;
+export interface RTorrentAuditRule { id: string; name: string; enabled: boolean; root: RTorrentAuditGroup }
+export interface RTorrentAuditItem { hash: string; name: string; ratio: number | null; ageDays: number | null; label: string | null; matchedRules: string[] }
+export interface RTorrentAuditSettings { enabled: boolean; rules: RTorrentAuditRule[] }
+export interface RTorrentAudit extends RTorrentAuditSettings {
+  instanceId: string; instanceName: string; lastRun: string | null; unknown: number; items: RTorrentAuditItem[];
+}
+export const getRTorrentAudits = () => api<RTorrentAudit[]>("/rtorrent-audits");
+export const saveRTorrentAudit = (instanceId: string, settings: RTorrentAuditSettings) =>
+  api<void>(`/rtorrent-audits/${encodeURIComponent(instanceId)}`, { method: "PUT", body: JSON.stringify(settings) });
 
 export interface RuleCount { checkId: string; title: string; count: number }
 
@@ -248,7 +272,7 @@ export const getSearchLimits = () => api<SearchLimits>("/search-limits");
 export const saveSearchLimits = (l: SearchLimits) =>
   api<SearchLimits>("/search-limits", { method: "PUT", body: JSON.stringify(l), headers: { "Content-Type": "application/json" } });
 
-export interface Features { hardlink: boolean; defaultAudio: boolean; trash: boolean }
+export interface Features { hardlink: boolean; defaultAudio: boolean; trash: boolean; torrentRemove: boolean }
 export interface TrashItem { id: number; at: string; instanceName: string; location: string; name: string; originalPath: string; size: number }
 export const getTrash = () => api<TrashItem[]>("/trash");
 export const restoreTrash = (id: number) => api<{ ok: boolean; name: string }>(`/trash/${id}/restore`, { method: "POST" });

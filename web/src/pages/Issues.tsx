@@ -84,6 +84,29 @@ function AudioFacts({ f }: { f: ApiFinding }) {
   );
 }
 
+type TorrentInfo = NonNullable<ApiFinding["torrent"]>;
+
+/** Ratios are the good news here, so the higher the brighter. Unknown stays grey. */
+const ratioTone = (r: number | null) => r === null ? "text-muted" : r >= 25 ? "text-accent font-bold" : r >= 10 ? "text-accent font-semibold" : r >= 5 ? "text-ok font-semibold" : r >= 2 ? "text-ok" : "text-fg";
+const ratioText = (t: TorrentInfo) => (t.ratio === null ? "unknown" : t.ratio.toFixed(2));
+const ageText = (t: TorrentInfo) => (t.ageDays === null ? "unknown" : `${t.ageDays.toFixed(1)} days`);
+
+/** What the audit read from rTorrent for one torrent. Unknown values say so rather than showing zero. */
+function TorrentDetails({ f }: { f: ApiFinding }) {
+  const t = f.torrent;
+  if (!t) return <div className="mb-2 ml-5 rounded-md border border-line bg-surface p-3 text-[12px] text-muted">Audit details are cleared. Run the audit again to see them.</div>;
+  const line = "grid grid-cols-[5rem_1fr] items-baseline gap-x-3";
+  return (
+    <div className="mb-2 ml-5 space-y-1 rounded-md border border-line bg-surface p-3 text-[12px]">
+      <p className={line}><span className="text-muted">Ratio</span><span className={cx("tnum text-[15px]", ratioTone(t.ratio))}>{ratioText(t)}</span></p>
+      <p className={line}><span className="text-muted">Age</span><span className="tnum">{ageText(t)} since completion</span></p>
+      <p className={line}><span className="text-muted">Label</span><span>{t.label === null ? <span className="text-muted">unknown</span> : t.label || <span className="text-muted">none</span>}</span></p>
+      <p className={line}><span className="text-muted">Rules</span><span className="flex flex-wrap gap-1">{t.matchedRules.map((r) => <Badge key={r} tone="muted">{r}</Badge>)}</span></p>
+      <p className={line}><span className="text-muted">First seen</span><span>{ago(f.firstSeen)}</span></p>
+    </div>
+  );
+}
+
 /** The arr's own record of the file. Shown so a finding can be checked by eye. It is not a scan of the file. */
 function Details({ f, arr }: { f: ApiFinding; arr: string }) {
   const d = f.details;
@@ -93,7 +116,7 @@ function Details({ f, arr }: { f: ApiFinding; arr: string }) {
       ["video", [d.codec, d.quality].filter(Boolean).join(" · ") || "not reported"],
       ["size", d.size ? bytes(d.size) : "not reported"], ["runtime", d.runtimeSecs ? mins(d.runtimeSecs) : "not reported"]);
   }
-  rows.push(["first seen", f.firstSeen]);
+  rows.push(["first seen", ago(f.firstSeen)]);
   return (
     <div className="mb-2 ml-5 rounded-md border border-line bg-surface p-3 text-[12px]">
       {f.audioFix && <AudioFacts f={f} />}
@@ -102,7 +125,7 @@ function Details({ f, arr }: { f: ApiFinding; arr: string }) {
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-0.5">
         {rows.flatMap(([k, v]) => [<dt key={k} className="text-muted">{k}</dt>, <dd key={`${k}v`} className="break-all">{v}</dd>])}
       </dl>
-      {(f.checkId === "original-audio" || f.checkId === "default-audio" || f.checkId === "unreadable-media" || f.checkId === "no-subtitles") && <Probe f={f} />}
+      {(f.checkId === "original-audio" || f.checkId === "default-audio" || f.checkId === "unreadable-media" || f.checkId === "no-subtitles" || f.checkId === "profile-subtitles") && <Probe f={f} />}
     </div>
   );
 }
@@ -110,17 +133,19 @@ function Details({ f, arr }: { f: ApiFinding; arr: string }) {
 function Row({ f, arr }: { f: ApiFinding; arr: string }) {
   const [more, setMore] = useState(false);
   const plain = FILE_ROWS.has(f.checkId) && f.path;
-  const right = fact(f);
+  const t = f.checkId === "torrent-cleanup" ? f.torrent : null;
+  const right = t ? null : fact(f);
   const stuck = f.audioFix && !f.audioFix.fixable ? f.audioFix.why : null;
   return (
     <li>
       <button type="button" onClick={() => setMore(!more)} aria-expanded={more} className="flex w-full items-baseline gap-2 py-1.5 text-left hover:text-fg">
         <ChevronRight size={12} className={cx("shrink-0 self-center text-muted transition", more && "rotate-90")} aria-hidden />
-        <span className={cx("min-w-0 flex-1 break-words", stuck && "text-muted")}>{plain ? base(f.path ?? "") : f.reason}</span>
+        <span className={cx("min-w-0 flex-1 break-words", stuck && "text-muted")}>{t ? t.matchedRules.join(", ") : plain ? base(f.path ?? "") : f.reason}</span>
+        {t && <span className="shrink-0 text-[11px] text-muted tnum"><span className={cx("text-[13px]", ratioTone(t.ratio))}>{ratioText(t)}</span> ratio · {ageText(t)}</span>}
         {right && <span className={cx("shrink-0 font-mono text-[11px]", stuck ? "text-muted" : "text-warn")}>{right}</span>}
         {stuck && <span className="shrink-0 rounded-md border border-line px-1.5 text-[11px] text-muted" title="Fix default audio will skip this file">can't fix · {stuck}</span>}
       </button>
-      {more && <Details f={f} arr={arr} />}
+      {more && (f.checkId === "torrent-cleanup" ? <TorrentDetails f={f} /> : <Details f={f} arr={arr} />)}
     </li>
   );
 }
@@ -134,6 +159,7 @@ function headline(g: FindingGroup, why: string | undefined, items: ApiFinding[] 
     const L = <strong className="font-semibold text-fg">{lang}</strong>;
     return <>{g.location} is expected in {L}, but {g.count === 1 ? "this file has" : `these ${g.count.toLocaleString()} files have`} no {L} audio track.</>;
   }
+  if (g.checkId === "torrent-cleanup") return <>Matches your cleanup rules. Preview only: nothing is removed from {g.instanceName}.</>;
   return why ?? g.sampleReason;
 }
 

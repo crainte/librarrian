@@ -10,6 +10,8 @@ import { recheckFolder } from "./recheck.ts";
 import { hardlinkFiles, hardlinkUnavailable, MAX_HARDLINK } from "./hardlink.ts";
 import { forgetSubtitleCache, startSubtitleSearch } from "./subtitles.ts";
 import { pickBatch, type Batch } from "./searches.ts";
+import { addMetric } from "./metrics.ts";
+import { MAX_TORRENT_REMOVE, removeTorrents, torrentRemoveUnavailable } from "./torrentclean.ts";
 import { seedState } from "./checks/defaultaudio.ts";
 
 /** What a fix is allowed to touch. Anything not listed here cannot be started from the UI. */
@@ -33,7 +35,8 @@ export const FIXES: FixDef[] = [
   { id: "orphan-import", checks: ["orphan-file"], button: "Import", destructive: false, kinds: ["sonarr", "radarr"] },
   { id: "orphan-rescan", checks: ["orphan-file"], button: "Rescan", destructive: false, kinds: ["sonarr", "radarr"] },
   { id: "orphan-trash", checks: ["orphan-file"], button: "Move to trash", destructive: false, kinds: ["sonarr", "radarr"], unavailable: trashUnavailable },
-  { id: "replace-file", checks: ["original-audio", "default-audio", "no-subtitles"], button: "Replace", destructive: true, kinds: ["sonarr", "radarr"] },
+  { id: "torrent-remove", checks: ["torrent-cleanup"], button: "Remove torrent", destructive: true, kinds: ["rtorrent"], unavailable: torrentRemoveUnavailable },
+  { id: "replace-file", checks: ["original-audio", "default-audio", "no-subtitles", "profile-subtitles"], button: "Replace", destructive: true, kinds: ["sonarr", "radarr"] },
 ];
 
 /** Every fix offered for a rule, in the order the buttons appear. */
@@ -41,7 +44,7 @@ export const fixesFor = (check: string) => FIXES.filter((f) => f.checks.includes
 
 // Hard limit on one destructive run. A bug or a bad rule must not be able to empty a library in one click.
 const MAX_DESTRUCTIVE = 100;
-const CAPS: Record<string, number> = { hardlink: MAX_HARDLINK, "default-audio": MAX_AUDIO_FLAG, "orphan-import": MAX_ORPHAN, "orphan-trash": MAX_ORPHAN, "replace-file": MAX_DESTRUCTIVE };
+const CAPS: Record<string, number> = { hardlink: MAX_HARDLINK, "default-audio": MAX_AUDIO_FLAG, "orphan-import": MAX_ORPHAN, "orphan-trash": MAX_ORPHAN, "replace-file": MAX_DESTRUCTIVE, "torrent-remove": MAX_TORRENT_REMOVE };
 const canChange = (instanceId: string, subject: number) => { const s = seedState(instanceId, subject); return seedVerdict(s.state, s.torrent) === null; };
 
 interface Inst { id: string; kind: Kind; name: string; url: string; apiKey: string; enabled: boolean }
@@ -52,6 +55,7 @@ const loadInstance = (id: string): Inst | null => {
   return r ? { id: String(r.id), kind: r.kind as Kind, name: String(r.name), url: String(r.url ?? ""), apiKey: String(r.api_key ?? ""), enabled: !!r.enabled } : null;
 };
 const target = (i: Inst): Target => ({ kind: i.kind, url: i.url, apiKey: i.apiKey });
+const rtorrentTarget = (i: Inst): Target => ({ ...target(i), username: String(db.prepare("SELECT username FROM instances WHERE id = ?").get(i.id)?.username ?? "") });
 const bazarrInstance = (): Inst | null => {
   const r = db.prepare("SELECT id FROM instances WHERE kind = 'bazarr' AND enabled = 1 ORDER BY created_at LIMIT 1").get();
   return r ? loadInstance(String(r.id)) : null;
@@ -119,7 +123,7 @@ export async function planFix(check: string, instanceId: string, location: strin
   const { fix, inst, rows, total, picked } = resolve(check, instanceId, location, fixId);
   const arr = inst.name;
   const media = inst.kind === "sonarr" ? "episode" : "movie";
-  const labels = (r: Row) => (fix.id === "search-missing" ? r.reason : base(r.path) || r.reason);
+  const labels = (r: Row) => (fix.id === "search-missing" ? r.reason : fix.id === "torrent-remove" ? r.location : base(r.path) || r.reason);
   let steps: string[] = [], warnings: string[] = [], confirmLabel = fix.button, items = rows.map(labels);
 
   if (fix.id === "search-missing") {
@@ -135,7 +139,7 @@ export async function planFix(check: string, instanceId: string, location: strin
     warnings = [
       `Deleted through ${arr}: the files go to its recycle bin if you have one set, otherwise they are gone.`,
       `If ${arr} finds nothing, those ${media}s stay missing until something turns up.`,
-      check === "no-subtitles"
+      (check === "no-subtitles" || check === "profile-subtitles")
         ? "The replacement is chosen by your quality profile and may also come without subtitles, in which case it is flagged again. Prefer a release with subtitles by blocklisting or adjusting profiles in the arr if needed."
         : check === "default-audio"
           ? "The replacement is chosen by your quality profile. If that release also starts in the wrong language it is flagged again; \"Fix default audio\" changes the flag in a file you keep instead."
@@ -146,6 +150,17 @@ export async function planFix(check: string, instanceId: string, location: strin
       warnings.push(`${plural(seeded, "file")} ${seeded === 1 ? "is" : "are"} hardlinked to a seeding torrent. Deleting the library file leaves the torrent's own copy seeding, but a tool that removes torrents with no library link (such as qbit_manage) may remove it.`);
     }
     confirmLabel = `Delete ${plural(rows.length, "file")} and search`;
+  } else if (fix.id === "torrent-remove") {
+    steps = [
+      `Read ${arr} again and check that each torrent is still complete and still matches one of your cleanup rules.`,
+      `Remove each torrent from ${arr} that passes. Its downloaded files stay on disk.`,
+    ];
+    warnings = [
+      "The torrent stops seeding and is gone from rTorrent. It cannot be undone from here; adding it back means re-adding the .torrent file.",
+      "Files are not deleted. If a library file is hardlinked to the download, nothing changes for it.",
+      "A torrent is skipped, not removed, if it no longer matches or its data cannot be read.",
+    ];
+    confirmLabel = `Remove ${plural(rows.length, "torrent")}`;
   } else if (fix.id === "hardlink") {
     steps = [
       "Check each library file against the torrent's file: same size, same filesystem, and identical contents byte for byte.",
@@ -203,7 +218,7 @@ export async function planFix(check: string, instanceId: string, location: strin
   if (total > rows.length) warnings.unshift(`This group has ${total.toLocaleString()} files. One run does ${rows.length.toLocaleString()} of them; press the button again for the next batch.`);
   const shown = items.slice(0, 12);
   return {
-    fixId: fix.id, check, instanceId, location, name: fix.id === "replace-file" ? "Replace files" : fix.id === "hardlink" ? "Hardlink copies" : fix.id === "default-audio" ? "Set default audio" : fix.id.startsWith("orphan-") ? "Unknown videos" : "Search", destructive: fix.destructive,
+    fixId: fix.id, check, instanceId, location, name: fix.id === "replace-file" ? "Replace files" : fix.id === "torrent-remove" ? "Remove torrents" : fix.id === "hardlink" ? "Hardlink copies" : fix.id === "default-audio" ? "Set default audio" : fix.id.startsWith("orphan-") ? "Unknown videos" : "Search", destructive: fix.destructive,
     instanceName: arr, count: rows.length, steps, warnings, items: shown, moreItems: rows.length - shown.length, confirmLabel,
   };
 }
@@ -355,6 +370,16 @@ async function orphanRun(inst: Inst, fixId: string, rows: Row[], location: strin
   return { ok: failed === 0, summary: `${fixId === "orphan-import" ? "Imported" : "Moved to the trash:"} ${plural(done.length, "file")}` + (skipped ? `; ${skipped} skipped` : "") + (failed ? `; ${failed} failed` : ""), lines };
 }
 
+async function torrentRemoveRun(inst: Inst, rows: Row[]): Promise<FixResult> {
+  const { lines, done } = await removeTorrents(inst.id, rtorrentTarget(inst), rows.map((r) => ({ id: r.id, path: r.path, location: r.location })));
+  const at = new Date().toISOString();
+  const stamp = db.prepare("UPDATE findings SET resolved_at = ? WHERE id = ?");
+  for (const r of done) stamp.run(at, r.id);
+  if (done.length) addMetric("torrents_removed", done.length);
+  const failed = lines.filter((l) => l.status === "failed").length, skipped = lines.filter((l) => l.status === "skipped").length;
+  return { ok: failed === 0, summary: `Removed ${plural(done.length, "torrent")} from ${inst.name}` + (skipped ? `; ${skipped} skipped` : "") + (failed ? `; ${failed} failed` : ""), lines };
+}
+
 async function hardlinkRun(inst: Inst, rows: Row[]): Promise<FixResult> {
   const { lines, done, freed } = await hardlinkFiles(inst.id, rows.map((r) => ({ id: r.id, subject: r.subject, path: r.path, reason: r.reason })));
   const at = new Date().toISOString();
@@ -383,7 +408,8 @@ export async function runFix(check: string, instanceId: string, location: string
   const startedAt = new Date().toISOString();
   try {
     for (const step of plan.steps) onLine?.({ status: "cmd", text: step });
-    const work = () => fix.id === "hardlink" ? hardlinkRun(inst, rows)
+    const work = () => fix.id === "torrent-remove" ? torrentRemoveRun(inst, rows)
+      : fix.id === "hardlink" ? hardlinkRun(inst, rows)
       : fix.id === "default-audio" ? audioFlagRun(inst, rows)
       : fix.id.startsWith("orphan-") ? orphanRun(inst, fix.id, rows, location)
       : fix.id === "replace-file" ? replaceFiles(inst, rows, location, startedAt)

@@ -7,17 +7,18 @@ import { isTorrentKind } from "./torrents.ts";
 import type { Kind, Target } from "./arr.ts";
 import { logEvent } from "./events.ts";
 import { searchMissingSweep } from "./fixes.ts";
+import { auditRtorrent } from "./rtorrent-audit.ts";
 
 export type Trigger = "manual" | "schedule";
 
-const LABEL = { sync: "Sync", audit: "Audit", queue: "Queue check", search: "Backfill" } as const;
+const LABEL = { sync: "Sync", audit: "Audit", queue: "Queue check", search: "Backfill", "rtorrent-audit": "rTorrent cleanup audit" } as const;
 const nameOf = (id: string): string | null => {
   const r = db.prepare("SELECT name FROM instances WHERE id = ?").get(id);
   return r ? String(r.name) : null;
 };
 
 /** Record a run in the jobs table around fn. A null summary means it was already running and is not recorded. */
-async function record(kind: "sync" | "audit" | "queue" | "search", instanceId: string, trigger: Trigger, fn: () => Promise<string | null>): Promise<boolean> {
+async function record(kind: keyof typeof LABEL, instanceId: string, trigger: Trigger, fn: () => Promise<string | null>): Promise<boolean> {
   const row = db.prepare("INSERT INTO jobs (kind, instance_id, status, trigger, started_at) VALUES (?, ?, 'running', ?, ?)")
     .run(kind, instanceId, trigger, new Date().toISOString());
   const jobId = Number(row.lastInsertRowid);
@@ -70,7 +71,7 @@ export function recentJobs(limit = 50) {
 // A server restart kills any in-flight run; mark those jobs failed instead of leaving them "running".
 db.prepare("UPDATE jobs SET status = 'failed', error = 'Interrupted by restart', finished_at = ? WHERE status = 'running'").run(new Date().toISOString());
 
-export const JOB_IDS = ["refresh", "sync", "queue", "search", "audit"] as const;
+export const JOB_IDS = ["refresh", "sync", "queue", "search", "audit", "rtorrent-audit"] as const;
 export type JobId = (typeof JOB_IDS)[number];
 
 /**
@@ -79,7 +80,7 @@ export type JobId = (typeof JOB_IDS)[number];
  */
 export function startJobs(type: JobId, trigger: Trigger, only?: string): number {
   const rows = db.prepare("SELECT id, kind, url, api_key, username FROM instances WHERE enabled = 1").all()
-    .filter((r) => (!only || r.id === only) && (type === "sync" || type === "refresh" ? !isTorrentKind(String(r.kind)) : r.kind === "sonarr" || r.kind === "radarr"));
+    .filter((r) => (!only || r.id === only) && (type === "rtorrent-audit" ? r.kind === "rtorrent" : type === "sync" || type === "refresh" ? !isTorrentKind(String(r.kind)) : r.kind === "sonarr" || r.kind === "radarr"));
   for (const r of rows) {
     const id = String(r.id);
     const t: Target = { kind: r.kind as Kind, url: String(r.url ?? ""), apiKey: String(r.api_key ?? ""), username: String(r.username ?? "") };
@@ -87,6 +88,7 @@ export function startJobs(type: JobId, trigger: Trigger, only?: string): number 
     else if (type === "audit") void runAudit(id, t, trigger);
     else if (type === "queue") void runQueueCheck(id, t, trigger);
     else if (type === "search") void runSearchMissing(id, trigger);
+    else if (type === "rtorrent-audit") void record("rtorrent-audit", id, trigger, () => auditRtorrent(id, t));
     else void refreshInstance(id, t, trigger);
   }
   return rows.length;

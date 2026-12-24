@@ -180,6 +180,51 @@ export function toTorrent(row: Value[], nowSec: number): Torrent {
   };
 }
 
+/** Raw read-only fields for cleanup previews. Invalid data stays unknown rather than becoming zero. */
+export interface CleanupTorrent { hash: string; name: string; ratio: number | null; finishedAt: number | null; label: string | null; complete: boolean | null; sizeBytes: number | null; active: boolean | null; trackers: { hosts: string[]; complete: boolean } | null }
+export function toCleanupTorrent(row: Value[]): CleanupTorrent {
+  const [hash, name, ratio, finished, label, complete, size, active] = row;
+  const number = (v: Value) => typeof v === "number" && Number.isFinite(v) ? v : null;
+  const r = number(ratio), f = number(finished), done = number(complete), bytes = number(size), on = number(active);
+  let decoded: string | null = null;
+  if (typeof label === "string") {
+    try { decoded = decodeURIComponent(label); } catch { decoded = null; }
+  }
+  return { hash: str(hash).toLowerCase(), name: str(name), ratio: r !== null && r >= 0 ? r / 1000 : null,
+    finishedAt: f !== null && f > 0 ? f : null, label: decoded, complete: done === 1 ? true : done === 0 ? false : null,
+    sizeBytes: bytes !== null && bytes >= 0 ? bytes : null, active: on === 1 ? true : on === 0 ? false : null, trackers: null };
+}
+
+/** Remove one torrent from rTorrent. Its downloaded files are left on disk. */
+export async function rtorrentErase(t: Target, hash: string): Promise<void> {
+  if (!/^[A-Fa-f0-9]{40}$/.test(hash)) throw new ArrError("Not a torrent hash");
+  await call(t, "d.erase", [hash.toUpperCase()], 30000);
+}
+
+export async function rtorrentCleanupTorrents(t: Target): Promise<CleanupTorrent[]> {
+  const rows = await call(t, "d.multicall2", ["", "main", "d.hash=", "d.name=", "d.ratio=", "d.timestamp.finished=", "d.custom1=", "d.complete=", "d.size_bytes=", "d.is_active="], 30000);
+  if (!Array.isArray(rows) || rows.some((r) => !Array.isArray(r))) throw new ArrError("rTorrent sent something that is not a torrent list.");
+  return rows.map((r) => toCleanupTorrent(r as Value[]));
+}
+
+/** Return only hostnames. Never persist or expose tracker URLs, which often contain credentials. */
+export async function rtorrentTrackerHosts(t: Target, hash: string): Promise<{ hosts: string[]; complete: boolean }> {
+  if (!/^[a-f0-9]{40}$/i.test(hash)) return { hosts: [], complete: false };
+  const rows = await call(t, "t.multicall", [hash.toUpperCase(), "", "t.url="], 20000);
+  if (!Array.isArray(rows)) return { hosts: [], complete: false };
+  const hosts: string[] = [];
+  let complete = true;
+  for (const row of rows) {
+    if (!Array.isArray(row) || typeof row[0] !== "string") { complete = false; continue; }
+    try {
+      const host = new URL(row[0]).hostname.toLowerCase();
+      if (!host) complete = false;
+      else hosts.push(host);
+    } catch { complete = false; }
+  }
+  return { hosts, complete: complete && rows.length > 0 };
+}
+
 export async function rtorrentAllTorrents(t: Target): Promise<Torrent[]> {
   const rows = await call(t, "d.multicall2", ["", "main", ...FIELDS], 30000);
   if (!Array.isArray(rows)) throw new ArrError("rTorrent sent something that is not a torrent list.");

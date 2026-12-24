@@ -3,6 +3,7 @@ import { Plus, RefreshCw, Trash2, Plug } from "lucide-react";
 import FeaturesCard from "@/components/Features";
 import WebhooksCard from "@/components/Webhooks";
 import SearchLimitsCard from "@/components/SearchLimits";
+import LanguageProfilesCard from "@/components/LanguageProfiles";
 import PathMaps from "@/components/PathMaps";
 import AccessCard from "@/components/Access";
 import { useAuthMode } from "@/lib/authContext";
@@ -119,6 +120,7 @@ export default function Settings() {
       <Section kind="qbittorrent" title="qBittorrent" hint="Read-only. Used to show whether a replacement is downloading or seeding. Librarrian never changes anything in qBittorrent." />
       <Section kind="rtorrent" title="rTorrent" hint="Read-only, over XML-RPC (the /RPC2 address Sonarr and Radarr use). Used the same way as qBittorrent. Librarrian never changes anything in rTorrent." />
       <SearchLimitsCard />
+      <LanguageProfilesCard />
       <FeaturesCard />
       <WebhooksCard />
       <PathMaps />

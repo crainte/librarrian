@@ -21,6 +21,7 @@ import { awards, record, recordAwards } from "./awards.ts";
 import { refreshMetrics, sampleMemory } from "./metrics.ts";
 import { fixesFor, planFix, runFix } from "./fixes.ts";
 import { hardlinkEnabled, setHardlinkEnabled } from "./hardlink.ts";
+import { setTorrentRemoveEnabled, torrentRemoveEnabled } from "./torrentclean.ts";
 import { listTrash, restoreTrash, setTrashEnabled, trashEnabled } from "./orphanfix.ts";
 import { stream } from "hono/streaming";
 import { audioFlagEnabled, seedVerdict, setAudioFlagEnabled } from "./audioflag.ts";
@@ -30,6 +31,8 @@ import { Busy, RECHECK_RULES, recheckFolder, recheckLogged } from "./recheck.ts"
 import { isAuditing } from "./audit.ts";
 import { changePassword, disableAuth, enableAuth, guard, login, logout, setup, status as authStatus } from "./auth.ts";
 import { listMaps, saveMaps, verifyMaps, type PathMap } from "./paths.ts";
+import { LANGUAGES } from "./checks/profile-subtitles.ts";
+import { torrentMatches, listRtorrentAudits, saveRtorrentAudit, validAuditConfig } from "./rtorrent-audit.ts";
 
 const KINDS: Kind[] = ["sonarr", "radarr", "bazarr", "qbittorrent", "rtorrent"];
 const LABELS: Record<Kind, string> = { sonarr: "Sonarr", radarr: "Radarr", bazarr: "Bazarr", qbittorrent: "qBittorrent", rtorrent: "rTorrent" };
@@ -53,7 +56,7 @@ interface Row {
   sync_status: string | null; sync_stage: string | null; sync_done: number | null; sync_total: number | null;
   sync_started: string | null; sync_finished: string | null; sync_error: string | null;
   a_status: string | null; a_done: number | null; a_total: number | null; a_skipped: number | null;
-  a_started: string | null; a_finished: string | null; a_error: string | null; open_findings: number;
+  a_started: string | null; a_finished: string | null; a_error: string | null; open_findings: number; rt_last_run: string | null;
   files: number; media: number;
 }
 
@@ -63,6 +66,7 @@ const SELECT = `
          a.status AS a_status, a.done AS a_done, a.total AS a_total, a.skipped AS a_skipped,
          a.started_at AS a_started, a.finished_at AS a_finished, a.error AS a_error,
          (SELECT COUNT(*) FROM findings x WHERE x.instance_id = i.id AND x.resolved_at IS NULL AND ${VISIBLE("x")}) AS open_findings,
+         (SELECT r.last_run FROM rtorrent_audits r WHERE r.instance_id = i.id) AS rt_last_run,
          (SELECT COUNT(*) FROM files f WHERE f.instance_id = i.id) AS files,
          (SELECT COUNT(*) FROM media m WHERE m.instance_id = i.id) AS media
   FROM instances i LEFT JOIN instance_state s ON s.instance_id = i.id
@@ -79,9 +83,10 @@ const view = (r: Row) => ({
   },
   counts: { media: r.media, files: r.files },
   audit: {
-    status: isAuditing(r.id) ? "running" : r.a_status === "running" ? "failed" : r.a_status ?? "idle",
+    // rTorrent has no audit_state row; its own audit counts as the audit.
+    status: r.kind === "rtorrent" ? (r.rt_last_run ? "ok" : "idle") : isAuditing(r.id) ? "running" : r.a_status === "running" ? "failed" : r.a_status ?? "idle",
     done: r.a_done ?? 0, total: r.a_total ?? 0, skipped: r.a_skipped ?? 0,
-    startedAt: r.a_started, finishedAt: r.a_finished, error: r.a_error, openFindings: r.open_findings,
+    startedAt: r.a_started, finishedAt: r.kind === "rtorrent" ? r.rt_last_run : r.a_finished, error: r.a_error, openFindings: r.open_findings,
   },
 });
 
@@ -167,6 +172,23 @@ app.post("/api/instances/:id/audit", (c) => {
   return c.json(view(load(r.id)!), 202);
 });
 
+app.get("/api/language-profiles", (c) => c.json(db.prepare(`SELECT p.instance_id AS instanceId, i.name AS instanceName,
+  p.profile_id AS profileId, p.name AS profileName, lp.language AS language
+  FROM quality_profiles p JOIN instances i ON i.id = p.instance_id
+  LEFT JOIN language_profiles lp ON lp.instance_id = p.instance_id AND lp.profile_id = p.profile_id
+  ORDER BY i.name, p.name`).all()));
+
+app.put("/api/language-profiles", async (c) => {
+  const b = await c.req.json<{ instanceId: string; profileId: number; language: string | null }>();
+  if (typeof b.instanceId !== "string" || !Number.isInteger(b.profileId) || (b.language !== null && !Object.hasOwn(LANGUAGES, b.language))) return c.json({ error: "Invalid language profile" }, 400);
+  const profile = db.prepare("SELECT p.name, i.name AS instance_name FROM quality_profiles p JOIN instances i ON i.id = p.instance_id WHERE p.instance_id = ? AND p.profile_id = ?").get(b.instanceId, b.profileId);
+  if (!profile) return c.json({ error: "Quality profile not found. Sync the instance first." }, 404);
+  if (b.language === null) db.prepare("DELETE FROM language_profiles WHERE instance_id = ? AND profile_id = ?").run(b.instanceId, b.profileId);
+  else db.prepare("INSERT INTO language_profiles (instance_id, profile_id, language) VALUES (?, ?, ?) ON CONFLICT (instance_id, profile_id) DO UPDATE SET language = excluded.language").run(b.instanceId, b.profileId, b.language);
+  logEvent("instance", "Changed language expectation", { instance: String(profile.instance_name), detail: `${String(profile.name)}: ${b.language === null ? "not configured" : LANGUAGES[b.language]}` });
+  return c.body(null, 204);
+});
+
 app.get("/api/rules", (c) => c.json(listRules()));
 
 app.patch("/api/rules/:id", async (c) => {
@@ -183,6 +205,17 @@ app.patch("/api/rules/:id", async (c) => {
   return c.json(listRules());
 });
 
+app.get("/api/rtorrent-audits", (c) => c.json(listRtorrentAudits()));
+app.put("/api/rtorrent-audits/:id", async (c) => {
+  const instance = db.prepare("SELECT name FROM instances WHERE id = ? AND kind = 'rtorrent'").get(c.req.param("id"));
+  if (!instance) return c.json({ error: "rTorrent instance not found" }, 404);
+  const config: unknown = await c.req.json();
+  if (!validAuditConfig(config)) return c.json({ error: "Invalid audit criteria" }, 400);
+  saveRtorrentAudit(c.req.param("id"), config);
+  logEvent("instance", "Changed rTorrent audit criteria", { instance: String(instance.name) });
+  return c.body(null, 204);
+});
+
 app.get("/api/jobs", (c) => c.json(recentJobs()));
 
 app.get("/api/events", (c) =>
@@ -193,6 +226,7 @@ const JOB_TYPES = [
   { id: "refresh", name: "Refresh", description: "Sync the library from the arr, then run every enabled rule on it. This is what scheduled runs will do." },
   { id: "queue", name: "Check queue", description: "Look at the arr's download queue only: stuck downloads and blocked imports. Takes seconds, and clears findings for things you have since removed or fixed." },
   { id: "search", name: "Backfill", description: "Ask the arr to search for a small batch of missing episodes or movies that are out, skipping anything searched recently or already tried too many times. Limited by the batch size, cooldown and try limit in Settings, so trackers are not flooded." },
+  { id: "rtorrent-audit", name: "rTorrent cleanup audit", description: "List completed torrents matching the rules on the Rules page; matches appear on Issues. Read-only: no torrents or files are removed." },
   { id: "sync", name: "Sync library", description: "Re-read titles and files from the arr only. Findings are not re-checked. Refresh already does this, so it is not schedulable.", manualOnly: true },
   { id: "audit", name: "Audit", description: "Run every enabled rule against the last synced library, without syncing first. Handy after changing a rule. Refresh already does this, so it is not schedulable.", manualOnly: true },
 ] as const;
@@ -204,9 +238,9 @@ app.get("/api/job-types", (c) => {
     ...t,
     manualOnly: "manualOnly" in t,
     // Only Sonarr and Radarr are audited; Bazarr can be synced; qBittorrent is only read on demand.
-    instances: rows.filter((r) => r.enabled && (t.id === "sync" ? !isTorrentKind(r.kind) : (r.kind === "sonarr" || r.kind === "radarr"))).map((r) => ({ id: r.id, name: r.name, kind: r.kind })),
+    instances: rows.filter((r) => r.enabled && (t.id === "rtorrent-audit" ? r.kind === "rtorrent" : t.id === "sync" ? !isTorrentKind(r.kind) : (r.kind === "sonarr" || r.kind === "radarr"))).map((r) => ({ id: r.id, name: r.name, kind: r.kind })),
     // The latest run on each instance, so one instance's result never hides another's.
-    runs: rows.filter((r) => r.enabled && (t.id === "sync" ? !isTorrentKind(r.kind) : (r.kind === "sonarr" || r.kind === "radarr"))).flatMap((r) => {
+    runs: rows.filter((r) => r.enabled && (t.id === "rtorrent-audit" ? r.kind === "rtorrent" : t.id === "sync" ? !isTorrentKind(r.kind) : (r.kind === "sonarr" || r.kind === "radarr"))).flatMap((r) => {
       const j = db.prepare(`SELECT status, summary, error, started_at AS startedAt, finished_at AS finishedAt FROM jobs
                             WHERE kind = ? AND instance_id = ? ORDER BY id DESC LIMIT 1`).get(t.id === "refresh" ? "audit" : t.id, r.id);
       return j ? [{ instanceId: r.id, instanceName: r.name, ...j }] : [];
@@ -264,11 +298,11 @@ const bazarrUrl = (): string | null => {
 };
 const bazarrLink = (checkId: unknown, kind: unknown, extId: unknown): string | null => {
   const base = bazarrUrl();
-  return base && checkId === "no-subtitles" && extId != null ? `${base}/${kind === "sonarr" ? "series" : "movies"}/${Number(extId)}` : null;
+  return base && (checkId === "no-subtitles" || checkId === "profile-subtitles") && extId != null ? `${base}/${kind === "sonarr" ? "series" : "movies"}/${Number(extId)}` : null;
 };
 
 // Rules whose finding is about one file the arr lists (subject = file id), so file facts apply.
-const FILE_RULES = "('missing-file','empty-file','unreadable-media','wrong-container','not-hardlinked','original-audio','default-audio','no-subtitles')";
+const FILE_RULES = "('missing-file','empty-file','unreadable-media','wrong-container','not-hardlinked','original-audio','default-audio','no-subtitles','profile-subtitles')";
 
 /** The stored ffprobe result, or null if absent or damaged. A bad row hides the probe; it must not break the findings list. */
 const storedProbe = (v: unknown): ProbeResult | null => {
@@ -328,7 +362,7 @@ const FINDINGS_ITEMS_SQL = `SELECT f.id, f.instance_id AS instanceId, i.name AS 
       fl.ext_id AS fileId, pr.result AS probe
     FROM findings f JOIN instances i ON i.id = f.instance_id
     LEFT JOIN media m ON m.instance_id = f.instance_id AND m.ext_id = f.media_ext_id
-    LEFT JOIN file_probes pr ON pr.path = f.path AND f.check_id IN ('original-audio','unreadable-media','no-subtitles','default-audio')
+    LEFT JOIN file_probes pr ON pr.path = f.path AND f.check_id IN ('original-audio','unreadable-media','no-subtitles','default-audio','profile-subtitles')
     LEFT JOIN files fl ON fl.instance_id = f.instance_id AND fl.ext_id = f.file_ext_id AND f.check_id IN ${FILE_RULES}
     WHERE ${FINDINGS_STATE}${FINDINGS_FILTER}
     ORDER BY ${SEV}, i.name, f.location, f.path LIMIT @limit OFFSET @offset`;
@@ -355,6 +389,14 @@ app.get("/api/findings", (c) => {
   };
   const total = (findingsCount.get(filters) as { n: number }).n;
   const items = findingsItems.all({ ...filters, limit, offset });
+  const matches = new Map<string, ReturnType<typeof torrentMatches>>();
+  const torrentOf = (f: Record<string, unknown>) => {
+    if (f.checkId !== "torrent-cleanup") return null;
+    const id = String(f.instanceId);
+    if (!matches.has(id)) matches.set(id, torrentMatches(id));
+    const m = matches.get(id)?.get(String(f.location));
+    return m ? { ratio: m.ratio, ageDays: m.ageDays, label: m.label, matchedRules: m.matchedRules } : null;
+  };
   const list = (v: unknown): string[] => { try { const x: unknown = JSON.parse(String(v ?? "[]")); return Array.isArray(x) ? x.map(String) : []; } catch { return []; } };
   return c.json({
     total,
@@ -362,6 +404,7 @@ app.get("/api/findings", (c) => {
       ...f,
       // ffprobe's own reading of the file, when the audit has probed it. Null means not probed (not "fine").
       probe: storedProbe(probe),
+      torrent: torrentOf(f),
       // Default-audio only: whether a torrent shares the file, and whether the fix would change it. The same
       // rules the fix applies, so the list cannot promise something the fix then skips.
       audioFix: f.checkId === "default-audio" && fileId !== null ? audioFixOf(String(f.instanceId), Number(fileId), storedProbe(probe)) : null,
@@ -511,10 +554,10 @@ app.post("/api/recheck", async (c) => {
   }
 });
 
-const features = () => ({ hardlink: hardlinkEnabled(), defaultAudio: audioFlagEnabled(), trash: trashEnabled() });
+const features = () => ({ hardlink: hardlinkEnabled(), defaultAudio: audioFlagEnabled(), trash: trashEnabled(), torrentRemove: torrentRemoveEnabled() });
 app.get("/api/features", (c) => c.json(features()));
 app.put("/api/features", async (c) => {
-  const b = await c.req.json<{ hardlink?: boolean; defaultAudio?: boolean; trash?: boolean }>();
+  const b = await c.req.json<{ hardlink?: boolean; defaultAudio?: boolean; trash?: boolean; torrentRemove?: boolean }>();
   if (typeof b.hardlink === "boolean" && b.hardlink !== hardlinkEnabled()) {
     setHardlinkEnabled(b.hardlink);
     logEvent("rule", b.hardlink ? "Hardlink fix enabled" : "Hardlink fix disabled", { detail: "Feature switch in Settings", status: "info" });
@@ -526,6 +569,10 @@ app.put("/api/features", async (c) => {
   if (typeof b.trash === "boolean" && b.trash !== trashEnabled()) {
     setTrashEnabled(b.trash);
     logEvent("rule", b.trash ? "Trash fix enabled" : "Trash fix disabled", { detail: "Feature switch in Settings", status: "info" });
+  }
+  if (typeof b.torrentRemove === "boolean" && b.torrentRemove !== torrentRemoveEnabled()) {
+    setTorrentRemoveEnabled(b.torrentRemove);
+    logEvent("rule", b.torrentRemove ? "Torrent removal enabled" : "Torrent removal disabled", { detail: "Feature switch in Settings", status: "info" });
   }
   return c.json(features());
 });
