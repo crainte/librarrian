@@ -55,7 +55,10 @@ async function run(id: string, t: Target) {
   const st = db.prepare("SELECT reachable, error FROM instance_state WHERE instance_id = ?").get(id) as any;
   if (!st.reachable) throw new Error(st.error ?? "Unreachable");
   if (isTorrentKind(t.kind)) return;   // nothing to sync: it is only read when following a replacement
-  if (t.kind !== "bazarr") await syncRootFolders(id, t);
+  if (t.kind !== "bazarr") {
+    await syncRootFolders(id, t);
+    await syncQualityProfiles(id, t);
+  }
   if (t.kind === "sonarr") return syncSonarr(id, t);
   if (t.kind === "radarr") return syncRadarr(id, t);
   if (t.kind === "bazarr") return syncBazarr(id, t);
@@ -125,10 +128,21 @@ async function syncRootFolders(id: string, t: Target) {
   }
 }
 
+async function syncQualityProfiles(id: string, t: Target) {
+  const profiles = await get<{ id: number; name: string }[]>(t, "/api/v3/qualityprofile", 30000);
+  db.exec("BEGIN");
+  try {
+    db.prepare("DELETE FROM quality_profiles WHERE instance_id = ?").run(id);
+    const insert = db.prepare("INSERT INTO quality_profiles (instance_id, profile_id, name) VALUES (?, ?, ?)");
+    for (const p of profiles) insert.run(id, p.id, p.name);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+}
+
 async function syncRadarr(id: string, t: Target) {
   setState(id, { sync_stage: "Reading movies" });
   const movies = await get<any[]>(t, "/api/v3/movie", 120000);
-  const insM = db.prepare("INSERT OR REPLACE INTO media (instance_id, ext_id, title, year, path, monitored, original_language, link_slug) VALUES (?,?,?,?,?,?,?,?)");
+  const insM = db.prepare("INSERT OR REPLACE INTO media (instance_id, ext_id, title, year, path, monitored, original_language, link_slug, quality_profile_id) VALUES (?,?,?,?,?,?,?,?,?)");
   const insF = db.prepare(`INSERT OR REPLACE INTO files
     (instance_id, ext_id, media_ext_id, path, size, runtime_secs, quality, audio_langs, sub_langs, video_codec)
     VALUES (?,?,?,?,?,?,?,?,?,?)`);
@@ -137,7 +151,7 @@ async function syncRadarr(id: string, t: Target) {
     db.prepare("DELETE FROM files WHERE instance_id = ?").run(id);
     db.prepare("DELETE FROM media WHERE instance_id = ?").run(id);
     movies.forEach((m, i) => {
-      insM.run(id, m.id, m.title, m.year ?? null, m.path ?? null, m.monitored ? 1 : 0, m.originalLanguage?.name ?? null, m.tmdbId ? String(m.tmdbId) : null);
+      insM.run(id, m.id, m.title, m.year ?? null, m.path ?? null, m.monitored ? 1 : 0, m.originalLanguage?.name ?? null, m.tmdbId ? String(m.tmdbId) : null, m.qualityProfileId ?? null);
       const f = m.movieFile;
       if (f) {
         const mi = f.mediaInfo ?? {};
@@ -167,7 +181,7 @@ async function syncSonarr(id: string, t: Target) {
     setState(id, { sync_done: ++done });
   });
 
-  const insM = db.prepare("INSERT OR REPLACE INTO media (instance_id, ext_id, title, year, path, monitored, original_language, link_slug) VALUES (?,?,?,?,?,?,?,?)");
+  const insM = db.prepare("INSERT OR REPLACE INTO media (instance_id, ext_id, title, year, path, monitored, original_language, link_slug, quality_profile_id) VALUES (?,?,?,?,?,?,?,?,?)");
   const insF = db.prepare(`INSERT OR REPLACE INTO files
     (instance_id, ext_id, media_ext_id, path, size, runtime_secs, quality, audio_langs, sub_langs, video_codec)
     VALUES (?,?,?,?,?,?,?,?,?,?)`);
@@ -177,7 +191,7 @@ async function syncSonarr(id: string, t: Target) {
     db.prepare("DELETE FROM files WHERE instance_id = ?").run(id);
     db.prepare("DELETE FROM media WHERE instance_id = ?").run(id);
     for (const s of series) {
-      insM.run(id, s.id, s.title, s.year ?? null, s.path ?? null, s.monitored ? 1 : 0, s.originalLanguage?.name ?? null, s.titleSlug ?? null);
+      insM.run(id, s.id, s.title, s.year ?? null, s.path ?? null, s.monitored ? 1 : 0, s.originalLanguage?.name ?? null, s.titleSlug ?? null, s.qualityProfileId ?? null);
       for (const f of results.get(s.id) ?? []) {
         const mi = f.mediaInfo ?? {};
         insF.run(id, f.id, s.id, f.path ?? "", f.size ?? null, secs(mi.runTime), f.quality?.quality?.name ?? null,
@@ -199,7 +213,7 @@ export class TitleGone extends Error {}
  * touches only the title, so it is safe to run while nothing else is syncing. Throws TitleGone on a 404.
  */
 export async function resyncTitle(id: string, t: Target, mediaId: number): Promise<void> {
-  const insM = db.prepare("INSERT OR REPLACE INTO media (instance_id, ext_id, title, year, path, monitored, original_language, link_slug) VALUES (?,?,?,?,?,?,?,?)");
+  const insM = db.prepare("INSERT OR REPLACE INTO media (instance_id, ext_id, title, year, path, monitored, original_language, link_slug, quality_profile_id) VALUES (?,?,?,?,?,?,?,?,?)");
   const insF = db.prepare(`INSERT OR REPLACE INTO files
     (instance_id, ext_id, media_ext_id, path, size, runtime_secs, quality, audio_langs, sub_langs, video_codec)
     VALUES (?,?,?,?,?,?,?,?,?,?)`);
@@ -214,7 +228,7 @@ export async function resyncTitle(id: string, t: Target, mediaId: number): Promi
       db.exec("BEGIN");
       try {
         db.prepare("DELETE FROM files WHERE instance_id = ? AND media_ext_id = ?").run(id, mediaId);
-        insM.run(id, m.id, m.title, m.year ?? null, m.path ?? null, m.monitored ? 1 : 0, m.originalLanguage?.name ?? null, m.tmdbId ? String(m.tmdbId) : null);
+        insM.run(id, m.id, m.title, m.year ?? null, m.path ?? null, m.monitored ? 1 : 0, m.originalLanguage?.name ?? null, m.tmdbId ? String(m.tmdbId) : null, m.qualityProfileId ?? null);
         if (m.movieFile) insF.run(...fileArgs(m.movieFile, m.id));
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -226,7 +240,7 @@ export async function resyncTitle(id: string, t: Target, mediaId: number): Promi
       db.exec("BEGIN");
       try {
         db.prepare("DELETE FROM files WHERE instance_id = ? AND media_ext_id = ?").run(id, mediaId);
-        insM.run(id, s.id, s.title, s.year ?? null, s.path ?? null, s.monitored ? 1 : 0, s.originalLanguage?.name ?? null, s.titleSlug ?? null);
+        insM.run(id, s.id, s.title, s.year ?? null, s.path ?? null, s.monitored ? 1 : 0, s.originalLanguage?.name ?? null, s.titleSlug ?? null, s.qualityProfileId ?? null);
         for (const f of files) insF.run(...fileArgs(f, s.id));
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }

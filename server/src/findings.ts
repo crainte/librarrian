@@ -27,7 +27,7 @@ export function hashId(s: string): number {
  * With `only` (a series or movie id) or `folder` (a library folder name, for findings that have no title id) just
  * that title is in scope: findings for anything else are never resolved.
  */
-export function recordFindings(instanceId: string, ruleId: string, severity: Severity, title: string, now: string, items: NewFinding[], only: number | null = null, folder: string | null = null) {
+export function recordFindings(instanceId: string, ruleId: string, severity: Severity, title: string, now: string, items: NewFinding[], only: number | null = null, folder: string | null = null, unknown: number[] = []) {
   const upsert = db.prepare(`INSERT INTO findings
       (instance_id, check_id, severity, media_ext_id, file_ext_id, title, location, reason, path, first_seen, last_seen, resolved_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
@@ -40,6 +40,9 @@ export function recordFindings(instanceId: string, ruleId: string, severity: Sev
       upsert.run(instanceId, ruleId, f.escalateTo ? moreSevere(severity, f.escalateTo) : severity, f.mediaExtId ?? null,
         f.subject, title, f.location, f.reason, f.path ?? null, now, now);
     }
+    // A temporarily unreadable file must not be treated as fixed.
+    const preserve = db.prepare("UPDATE findings SET last_seen = ? WHERE instance_id = ? AND check_id = ? AND file_ext_id = ? AND resolved_at IS NULL");
+    for (const subject of unknown) preserve.run(now, instanceId, ruleId, String(subject));
     db.prepare("UPDATE findings SET resolved_at = ? WHERE instance_id = ? AND check_id = ? AND resolved_at IS NULL AND last_seen < ? AND (? IS NULL OR media_ext_id = ?) AND (? IS NULL OR location = ?)")
       .run(now, instanceId, ruleId, now, only, only, folder, folder);
     db.exec("COMMIT");

@@ -35,7 +35,8 @@ export function realSnapshot(all: Instance[], found: { total: number; items: Fin
     else if (i.reachable === false) state = "unreachable";
     else if (syncing || auditing) state = "running";
     else if (failedMsg) state = "failed";
-    else if (i.kind === "bazarr" || i.kind === "qbittorrent" || i.kind === "rtorrent") state = "connected"; // sources of evidence, never audited themselves
+    else if (i.kind === "rtorrent" && audited && i.audit.openFindings > 0) state = "findings";
+    else if (i.kind === "bazarr" || i.kind === "qbittorrent" || i.kind === "rtorrent") state = "connected"; // sources of evidence; rTorrent only reports its own cleanup matches
     else if (audited) state = i.audit.openFindings > 0 ? "findings" : "clean";
     const progress = syncing && i.sync.total
       ? { done: i.sync.done, total: i.sync.total, stage: i.sync.stage ?? "Syncing", elapsed: duration(i.sync.startedAt) }

@@ -21,6 +21,7 @@ predictable, logged ways to fix them.
 | No original-language audio | The title's original language is missing from every audio track (ffprobe-confirmed) |
 | Default audio is not the original language | The file would start in a dub |
 | No subtitles | No embedded or external subtitles |
+| Preferred subtitles missing | A configured quality profile's preferred language is absent from full subtitles when default audio is in another language |
 | Monitored but no file | Missing episodes and movies that have already been released |
 | Download stuck / Import stuck | Queue items that are not progressing |
 
@@ -36,6 +37,10 @@ hardlink. The ones that change files themselves are off until you switch them on
   tries, so trackers are not flooded. Never searches anything that has not been released.
 - **Replacements:** what happened after a fix: searching, downloading, imported, or nothing found, with seeding state from qBittorrent or rTorrent.
 - **Jobs and History:** run or schedule jobs (cron, UTC); every action and every webhook received is logged.
+- **rTorrent cleanup audit:** configure named rules with nested AND/OR groups for ratio, time since completion, size,
+  Cascade label, tracker hostname and active state. Any enabled rule can match. Schedule it from Jobs; matches appear on Issues as
+  "Torrent cleanup candidate" and in the rTorrent row on the Dashboard; rules are on the Rules page. It never removes torrents or files. Completion age includes stopped time; unknown metadata is not a match.
+  Tracker matching reads all tracker URLs but retains only their hostnames, never passkeys or full URLs.
 - **Webhooks:** Sonarr and Radarr tell Librarrian when something changes, so a finding clears soon after the file is fixed.
 - **Awards:** a pile of joke achievements computed from your library. Purely for fun.
 
@@ -62,6 +67,9 @@ Use [`compose.prod.yaml`](compose.prod.yaml) as a template (on Unraid, as the co
 - Open port 3000. On first visit you choose a password, or "Continue without a password" if a reverse proxy already guards it.
 
 Then in Settings: add your instances (API key, URL), set the library path mappings, and press **Refresh now** on the Dashboard.
+After syncing, Settings → Languages can assign a preferred language to a quality profile. The check uses ffprobe
+for default audio and embedded subtitles, and synced Bazarr data for external subtitles. Forced-only subtitles do
+not count as full subtitles; missing or untagged evidence is unknown. This does not change Bazarr or player settings.
 
 ### Development
 

@@ -6,6 +6,7 @@ import { hardlinkChecks } from "./checks/links.ts";
 import { originalAudio, unreadableMedia } from "./checks/library.ts";
 import { defaultAudio } from "./checks/defaultaudio.ts";
 import { noSubtitles } from "./checks/subtitles.ts";
+import { profileSubtitles } from "./checks/profile-subtitles.ts";
 import { orphanFiles } from "./checks/orphans.ts";
 import { arrChecks } from "./checks/downloads.ts";
 
@@ -65,6 +66,7 @@ export async function auditInstance(id: string, t: Target): Promise<string | nul
     if (on("default-audio")) await step("Default audio", () => defaultAudio(id, now), parts, errors);
     if (on("unreadable-media")) await step("Unreadable video", () => unreadableMedia(id, now), parts, errors);
     if (on("no-subtitles")) await step("Subtitles", () => noSubtitles(id, now), parts, errors);
+    if (on("profile-subtitles")) await step("Preferred subtitles", () => profileSubtitles(id, now), parts, errors);
     if (on("orphan-file")) await step("Unknown videos", () => orphanFiles(id, t.kind === "sonarr" ? "Sonarr" : "Radarr", now), parts, errors);
     const api = { download: on("download-stuck"), imports: on("import-stuck"), missing: on("missing-media") };
     if (api.download || api.imports || api.missing) await step("Downloads", () => arrChecks(id, t, now, api), parts, errors);

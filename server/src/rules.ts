@@ -41,6 +41,12 @@ export const RULES: RuleDef[] = [
   { id: "no-subtitles", group: "Subtitles", severity: "medium", name: "No subtitles",
     summary: "The file has no subtitles, embedded or external. Whether Bazarr is searching does not matter: until some are found the file is hard to use. Files with English audio are skipped.",
     needs: "A synced Bazarr instance." },
+  { id: "profile-subtitles", group: "Subtitles", severity: "medium", name: "Preferred subtitles missing",
+    summary: "A quality profile expects subtitles in a preferred language when the default audio is different. Untagged tracks and unavailable external subtitle data are not judged.",
+    needs: "A configured language in Settings, a synced library and Bazarr, ffprobe and a readable library mount." },
+  { id: "torrent-cleanup", group: "Torrents", severity: "low", name: "Torrent cleanup candidate",
+    summary: "A completed torrent in rTorrent that matches one of your cleanup rules below. Preview only: nothing is removed. Torrents with unknown metadata are not judged.",
+    needs: "An rTorrent instance with the cleanup audit enabled." },
   { id: "missing-media", group: "Downloads", severity: "medium", name: "Monitored but no file",
     summary: "A monitored episode or movie that has been out for over a week and has no file. Items already downloading are left out, and specials are skipped.",
     needs: "A reachable arr." },
@@ -58,6 +64,7 @@ export interface RuleView extends RuleDef { enabled: boolean; defaultSeverity: S
 
 export function listRules(): RuleView[] {
   const settings = new Map(db.prepare("SELECT rule_id, enabled, severity FROM rule_settings").all().map((r) => [String(r.rule_id), r]));
+  // SAFETY: NOT_IGNORED is a fixed SQL fragment with a constant alias; no request value is interpolated.
   const counts = new Map(db.prepare(`SELECT f.check_id, COUNT(*) AS n FROM findings f WHERE f.resolved_at IS NULL AND ${NOT_IGNORED("f")} GROUP BY f.check_id`).all().map((r) => [String(r.check_id), Number(r.n)]));
   return RULES.map((r) => {
     const s = settings.get(r.id);

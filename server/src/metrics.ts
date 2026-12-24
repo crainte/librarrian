@@ -7,6 +7,12 @@ const SET = db.prepare("INSERT INTO metrics (key, value, at) VALUES (?, ?, ?) ON
 const PEAK = db.prepare("INSERT INTO metrics (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = MAX(value, excluded.value), at = excluded.at WHERE excluded.value > value");
 const GET = db.prepare("SELECT value FROM metrics WHERE key = ?");
 
+const ADD = db.prepare("INSERT INTO metrics (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = value + excluded.value, at = excluded.at");
+/** Count something Librarrian did. Never fails the action it is counting. */
+export function addMetric(key: string, n: number): void {
+  try { ADD.run(key, n, new Date().toISOString()); } catch { /* a busy database must not undo a finished action */ }
+}
+
 /** A sampled number, or 0 if it has never been measured. */
 export const metric = (key: string): number => Number(GET.get(key)?.value ?? 0);
 
@@ -42,7 +48,7 @@ function sampleDisk(): string | null {
 async function sampleTorrents(): Promise<string | null> {
   const targets = db.prepare("SELECT url, kind, api_key, username FROM instances WHERE kind IN ('qbittorrent', 'rtorrent') AND enabled = 1").all();
   if (targets.length === 0) return null;
-  let zero = 0, uploaded = 0, best = 0, count = 0, paying = 0, seedSecs = 0, priv = 0;
+  let ratio10 = 0, zero = 0, uploaded = 0, best = 0, count = 0, paying = 0, seedSecs = 0, priv = 0;
   try {
     for (const q of targets) {
       for (const t of await allTorrents({ kind: String(q.kind) as Kind, url: String(q.url), apiKey: String(q.api_key ?? ""), username: String(q.username ?? "") })) {
@@ -51,6 +57,7 @@ async function sampleTorrents(): Promise<string | null> {
         uploaded += t.uploaded || 0;
         best = Math.max(best, t.ratio || 0);
         if ((t.ratio || 0) >= 1) paying++;
+        if ((t.ratio || 0) >= 10) ratio10++;
         seedSecs += t.seeding_time || 0;
         if ((t.tags ?? "").toLowerCase().split(",").map((x) => x.trim()).includes("private")) priv++;
       }
@@ -66,6 +73,7 @@ async function sampleTorrents(): Promise<string | null> {
   SET.run("torrent_ratio_ok", paying, at);
   SET.run("torrent_seed_days", seedSecs / 86400, at);
   SET.run("torrent_private", priv, at);
+  SET.run("torrent_ratio10", ratio10, at);
   return null;
 }
 

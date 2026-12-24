@@ -8,13 +8,14 @@ import { originalAudio, unreadableMedia } from "./checks/library.ts";
 import { refreshBazarrTitle, bazarrTarget } from "./subtitles.ts";
 import { defaultAudio } from "./checks/defaultaudio.ts";
 import { noSubtitles } from "./checks/subtitles.ts";
+import { profileSubtitles } from "./checks/profile-subtitles.ts";
 import { logEvent } from "./events.ts";
 import { forgetReplacementCache } from "./replacements.ts";
 import { ruleEnabled } from "./rules.ts";
 import { isSyncing, resyncTitle, TitleGone } from "./sync.ts";
 
 /** Rules a recheck re-evaluates. Orphans, hardlinks and queue problems need the whole library or the queue job. */
-export const RECHECK_RULES = ["missing-file", "empty-file", "wrong-container", "original-audio", "unreadable-media", "no-subtitles", "missing-media", "orphan-file", "default-audio"];
+export const RECHECK_RULES = ["missing-file", "empty-file", "wrong-container", "original-audio", "unreadable-media", "no-subtitles", "profile-subtitles", "missing-media", "orphan-file", "default-audio"];
 
 export interface RecheckResult { title: string; cleared: number; opened: number; stillOpen: number; summary: string }
 
@@ -58,11 +59,11 @@ export async function recheckTitle(instanceId: string, t: Target, mediaId: numbe
     if (on("original-audio")) await run("Original-language audio", () => originalAudio(instanceId, now, mediaId));
     if (on("default-audio")) await run("Default audio", () => defaultAudio(instanceId, now, mediaId));
     if (on("unreadable-media")) await run("Unreadable video", () => unreadableMedia(instanceId, now, mediaId));
-    if (on("no-subtitles")) await run("Subtitles", async () => {
-      // Take Bazarr's current word for this title first, so subtitles it just fetched count. Best effort.
-      if (bazarrTarget()) await refreshBazarrTitle(t.kind, mediaId).catch(() => undefined);
-      return noSubtitles(instanceId, now, mediaId);
-    });
+    if ((on("no-subtitles") || on("profile-subtitles")) && bazarrTarget()) {
+      await refreshBazarrTitle(t.kind, mediaId).catch(() => undefined);
+    }
+    if (on("no-subtitles")) await run("Subtitles", () => noSubtitles(instanceId, now, mediaId));
+    if (on("profile-subtitles")) await run("Preferred subtitles", () => profileSubtitles(instanceId, now, mediaId));
     if (on("missing-media")) await run("Missing media", () => missingForTitle(instanceId, t, now, mediaId));
     const folder = folderOf(instanceId, mediaId);
     if (on("orphan-file") && folder) await run("Unknown videos", () => orphanFiles(instanceId, t.kind === "sonarr" ? "Sonarr" : "Radarr", now, folder));

@@ -125,6 +125,15 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 
+-- Read-only rTorrent cleanup audit configuration and latest snapshot, per instance.
+CREATE TABLE IF NOT EXISTS rtorrent_audits (
+  instance_id TEXT PRIMARY KEY REFERENCES instances(id) ON DELETE CASCADE,
+  config      TEXT NOT NULL,
+  last_run    TEXT,
+  results     TEXT,
+  unknown     INTEGER NOT NULL DEFAULT 0
+);
+
 -- What Bazarr says about each file it manages, keyed by the file path as Bazarr (and the arrs) report it.
 CREATE TABLE IF NOT EXISTS bazarr_files (
   instance_id TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
@@ -196,6 +205,20 @@ const cols = db.prepare("PRAGMA table_info(media)").all().map((c) => String(c.na
 if (!cols.includes("original_language")) db.exec("ALTER TABLE media ADD COLUMN original_language TEXT");
 // Sonarr titleSlug / Radarr tmdbId: what the arr web UI puts in its title URL.
 if (!cols.includes("link_slug")) db.exec("ALTER TABLE media ADD COLUMN link_slug TEXT");
+if (!cols.includes("quality_profile_id")) db.exec("ALTER TABLE media ADD COLUMN quality_profile_id INTEGER");
+
+db.exec(`CREATE TABLE IF NOT EXISTS quality_profiles (
+  instance_id TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (instance_id, profile_id)
+);
+CREATE TABLE IF NOT EXISTS language_profiles (
+  instance_id TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL,
+  language TEXT NOT NULL,
+  PRIMARY KEY (instance_id, profile_id)
+);`);
 
 // Migration: findings and rule_settings once allowed only critical/high/medium. SQLite cannot alter a CHECK, so rebuild.
 for (const table of ["findings", "rule_settings"]) {

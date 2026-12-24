@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import PageHeader from "@/components/PageHeader";
 import { Badge, Card, CardHeader, Toggle } from "@/components/ui";
+import RTorrentAuditsCard from "@/components/TorrentCleanupAudit";
 import { api } from "@/lib/api";
 
 type Severity = "critical" | "high" | "medium" | "low";
@@ -38,7 +39,8 @@ export default function Rules() {
       />
       {error && <p className="mb-4 rounded-md border border-bad/30 bg-bad/5 px-3 py-2 text-bad">{error}</p>}
       {groups.map((g) => (
-        <Card key={g} className="mb-4">
+        <Fragment key={g}>
+        <Card className="mb-4">
           <CardHeader title={g} />
           <ul className="divide-y divide-line">
             {(rules ?? []).filter((r) => r.group === g).map((r) => (
@@ -68,6 +70,8 @@ export default function Rules() {
             ))}
           </ul>
         </Card>
+        {g === "Torrents" && <RTorrentAuditsCard />}
+        </Fragment>
       ))}
     </>
   );
